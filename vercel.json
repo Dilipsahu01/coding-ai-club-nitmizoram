@@ -1,7 +1,8 @@
 {
+  "regions": ["bom1"],
   "headers": [
     {
-      "source": "/static/images/(club-logo\\.png|nitmz-logo\\.png)",
+      "source": "/static/(.*)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -10,20 +11,11 @@
       ]
     },
     {
-      "source": "/static/images/(.*)",
+      "source": "/(robots\\.txt|sitemap\\.xml)",
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, max-age=180, must-revalidate"
-        }
-      ]
-    },
-    {
-      "source": "/static/style.css",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=180, must-revalidate"
+          "value": "public, max-age=86400, stale-while-revalidate=86400"
         }
       ]
     }
@@ -35,6 +27,18 @@
     {
       "src": "app.py",
       "use": "@vercel/python"
+    },
+    {
+      "src": "static/**",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "robots.txt",
+      "use": "@vercel/static"
+    },
+    {
+      "src": "sitemap.xml",
+      "use": "@vercel/static"
     }
   ]
 }

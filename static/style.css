@@ -4,7 +4,7 @@
    Colors: #0a1f44 | #102a56 | #8ab4f8 | #f4f6f9
 =================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Noto+Sans:ital,wght@0,300;0,400;0,600;1,400&family=Noto+Sans+Devanagari:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap');
+/* Fonts are loaded asynchronously in HTML head via preconnect to eliminate render-blocking waterfalls */
 
 /* ─── CSS Variables ───────────────────────────── */
 :root {

@@ -23,7 +23,6 @@ import threading
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
-from google_sheets import background_sync_worker
 
 # IST Timezone Helper (NIT Mizoram is in IST, while Vercel servers run in UTC)
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -71,6 +70,9 @@ last_data_mtime = os.path.getmtime(os.path.join(app.root_path, 'data.py'))
 
 @app.before_request
 def reload_data_if_modified():
+    # In Vercel serverless containers, code is immutable; bypass disk stat I/O
+    if os.environ.get('VERCEL') == '1':
+        return
     global last_data_mtime
     try:
         data_path = os.path.join(app.root_path, 'data.py')
@@ -122,7 +124,7 @@ def add_header(response):
         response.headers.pop("Expires", None)
     elif is_vercel:
         # In production on Vercel, cache static informational HTML pages at Vercel's global CDN Edge
-        response.headers["Cache-Control"] = "public, max-age=300, s-maxage=31536000, stale-while-revalidate=60"
+        response.headers["Cache-Control"] = "public, max-age=300, s-maxage=31536000, stale-while-revalidate=86400"
         response.headers.pop("Pragma", None)
         response.headers.pop("Expires", None)
     else:
@@ -226,6 +228,8 @@ def register():
             f"event={event_name}, skills={skills}, ip={ip_address}"
         )
         
+        # Import lazily to prevent loading heavy Google client libraries during cold start
+        from google_sheets import background_sync_worker
         res = background_sync_worker(name, roll, email, phone, branch, degree, year, event_name, skills, ip_address)
         
         event_data = next((e for e in data.EVENT_DATA if e['title'] == event_name), {})

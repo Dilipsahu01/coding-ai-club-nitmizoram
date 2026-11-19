@@ -32,7 +32,7 @@ class TestWebRoutes(unittest.TestCase):
                 response = self.client.get(route)
                 self.assertEqual(response.status_code, 200, f"Route {route} failed with {response.status_code}")
 
-    @patch('app.background_sync_worker')
+    @patch('google_sheets.background_sync_worker')
     def test_single_registration_scenarios(self, mock_sync):
         # Scenario A: Successful registration
         mock_sync.return_value = {"status": "success"}
