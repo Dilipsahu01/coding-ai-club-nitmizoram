@@ -23,14 +23,14 @@ GLOBAL_DATA = {
 ANNOUNCEMENTS = [
     {
         "id": "debate-competition-2026",
-        "featured": True,
-        "title": "Inter-Departmental cum Societies/Clubs Debate Competition",
+        "featured": False,
+        "title": "Inter-Departmental Debate Competition: Concluded!",
         "date": "November 11, 2026",
-        "summary": "Represent the Coding & AI Club in the Inter-Departmental cum Societies/Clubs Debate Competition on Nov 11. An internal competition will select the winning team to represent the club!",
-        "content": "<div class=\"notice-text-intro\"><div class=\"organizer-highlight\"><strong>Event:</strong> Inter-Departmental cum Societies/Clubs Debate Competition | <strong>Date:</strong> November 11, 2026</div><p>Coding & AI Club is inviting interested candidates to represent our club at the upcoming <strong>Inter-Departmental cum Societies/Clubs Debate Competition</strong> scheduled on <strong>November 11, 2026</strong>.</p><p><strong>Selection & Representation:</strong> An internal screening competition will be conducted by the club. The winning team of the internal competition will officially represent the Coding & AI Club at the institute level!</p><p><strong>Registration Status:</strong> Official registrations have not started yet. If you are interested in participating and representing the club, please email us directly with your details at <a href=\"mailto:coding.club@nitmz.ac.in?subject=Debate%20Competition%20Representation%20-%20Coding%20%26%20AI%20Club\" style=\"color: var(--accent); font-weight: bold;\">coding.club@nitmz.ac.in</a>.</p></div>",
+        "summary": "The Inter-Departmental cum Societies/Clubs Debate Competition has concluded. Thank you to all participants who represented the Coding & AI Club!",
+        "content": "<div class=\"notice-text-intro\"><div class=\"organizer-highlight\"><strong>Event:</strong> Inter-Departmental cum Societies/Clubs Debate Competition | <strong>Date:</strong> November 11, 2026</div><p>The <strong>Inter-Departmental cum Societies/Clubs Debate Competition</strong> held on <strong>November 11, 2026</strong> has officially concluded. Thank you to everyone who participated in the internal selection and represented the Coding & AI Club at the institute level!</p></div>",
         "registration_open": False,
-        "link": "mailto:coding.club@nitmz.ac.in?subject=Debate%20Competition%20Representation%20-%20Coding%20%26%20AI%20Club",
-        "link_text": "Email to Represent the Club"
+        "link": None,
+        "link_text": ""
     },
     {
         "id": "inter-nit-code-wars",
@@ -44,7 +44,7 @@ ANNOUNCEMENTS = [
     },
     {
         "id": "ai-startup-challenge-2026",
-        "featured": True,
+        "featured": False,
         "title": "Innovaite 2026: Successfully Concluded!",
         "date": "August 26, 2026",
         "summary": "The Innovaite AI/ML and Idea Pitching competitions have successfully concluded.",
@@ -67,7 +67,7 @@ ANNOUNCEMENTS = [
     },
     {
         "id": "core-team-recruitment",
-        "featured": True,
+        "featured": False,
         "title": "Core Team Recruitment 2026",
         "date": "May 16, 2026",
         "summary": "Core team recruitment for the 2026-27 session is now closed.",
@@ -77,7 +77,7 @@ ANNOUNCEMENTS = [
     },
     {
         "id": "hackathon-closed",
-        "featured": True,
+        "featured": False,
         "title": "24 Hours Hackathon Closed!",
         "date": "May 15, 2026",
         "summary": "The hackathon has officially concluded. Final results have been sent to student emails.",
@@ -189,12 +189,10 @@ EVENT_DATA = [
     {
         "slug": "debate-competition-2026",
         "title": "Inter-Departmental / Clubs Debate Competition",
-        "desc": "Represent the Coding & AI Club in the Inter-Departmental cum Societies/Clubs Debate Competition on Nov 11, 2026. Internal competition winners will represent the club! Email coding.club@nitmz.ac.in if interested.",
+        "desc": "Coding & AI Club represented at the Inter-Departmental cum Societies/Clubs Debate Competition on Nov 11, 2026.",
         "image": "images/club-logo.png",
         "registration_open": False,
-        "action_link": "mailto:coding.club@nitmz.ac.in?subject=Interest%20in%20representing%20Coding%20%26%20AI%20Club%20-%20Debate%20Competition",
-        "action_text": "Email to Represent Club",
-        "upcoming": True,
+        "upcoming": False,
         "start_date": "2026-11-11 10:00:00",
         "end_date": "2026-11-11 16:00:00",
         "location": "NIT Mizoram Auditorium"
