@@ -769,13 +769,7 @@ def admin_get_participants():
 @app.route('/certificate', methods=['GET', 'POST'])
 @limiter.limit("15 per minute", methods=["POST"], error_message="Too many requests. Please wait a minute.")
 def claim_certificate():
-    from google_sheets import (
-        get_certificate_configs,
-        verify_participant_eligibility,
-        record_or_get_issued_certificate,
-        download_certificate_template,
-    )
-    from certificates import render_certificate_pdf
+    from google_sheets import get_certificate_configs
 
     configs = {}
     error = None
@@ -790,6 +784,13 @@ def claim_certificate():
     roll = request.form.get('roll', '').strip().upper()
 
     if request.method == 'POST' and not error:
+        from google_sheets import (
+            verify_participant_eligibility,
+            record_or_get_issued_certificate,
+            download_certificate_template,
+        )
+        from certificates import render_certificate_pdf
+
         cfg = configs.get(selected_slug)
         if not cfg:
             error = "Selected event does not have active certificates."

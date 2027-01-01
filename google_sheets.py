@@ -787,25 +787,34 @@ _CONFIG_HEADERS = [
     "enabled", "issue_date", "role_label", "layout_json", "updated_at"
 ]
 
+_configs_cache = {"data": None, "ts": 0.0}
+_CONFIGS_TTL = 120.0
 
-def get_certificate_configs():
-    """Returns all saved certificate configurations keyed by event_slug."""
+
+def get_certificate_configs(force_refresh=False):
+    """Returns all saved certificate configurations keyed by event_slug (cached for 120s)."""
+    now = time.time()
+    if not force_refresh and _configs_cache["data"] is not None and (now - _configs_cache["ts"]) < _CONFIGS_TTL:
+        return _configs_cache["data"]
+
     import json
     sheet = _get_or_create_system_sheet("Certificate_Configs", _CONFIG_HEADERS)
     rows = sheet.get_all_values()
     configs = {}
-    if len(rows) < 2:
-        return configs
-    headers = rows[0]
-    for row in rows[1:]:
-        if not row or not row[0].strip():
-            continue
-        item = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
-        try:
-            item["layout"] = json.loads(item.get("layout_json") or "{}")
-        except Exception:
-            item["layout"] = {}
-        configs[item["event_slug"]] = item
+    if len(rows) >= 2:
+        headers = rows[0]
+        for row in rows[1:]:
+            if not row or not row[0].strip():
+                continue
+            item = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
+            try:
+                item["layout"] = json.loads(item.get("layout_json") or "{}")
+            except Exception:
+                item["layout"] = {}
+            configs[item["event_slug"]] = item
+
+    _configs_cache["data"] = configs
+    _configs_cache["ts"] = now
     return configs
 
 
@@ -836,9 +845,11 @@ def save_certificate_config(config):
     for idx, row in enumerate(all_rows[1:], start=2):
         if row and row[0].strip().lower() == slug:
             sheet.update(f"A{idx}:L{idx}", [row_values], value_input_option="USER_ENTERED")
+            _configs_cache["data"] = None
             return slug
 
     sheet.append_row(row_values, value_input_option="USER_ENTERED")
+    _configs_cache["data"] = None
     return slug
 
 
