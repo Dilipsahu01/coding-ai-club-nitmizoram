@@ -101,7 +101,13 @@ def reload_data_if_modified():
 # Context processor makes 'global_data' available in every template
 @app.context_processor
 def inject_global_data():
-    return dict(global_data=data.GLOBAL_DATA, common_dropdowns=data.COMMON_DROPDOWNS, stats_data=data.STATS_DATA, now=get_ist_now())
+    return dict(
+        global_data=data.GLOBAL_DATA,
+        common_dropdowns=data.COMMON_DROPDOWNS,
+        stats_data=data.STATS_DATA,
+        now=get_ist_now(),
+        is_vercel=(os.environ.get('VERCEL') == '1'),
+    )
 
 # Configure caching based on request type: prevent caching for dynamic templates in development, but cache in production
 @app.after_request
@@ -592,23 +598,37 @@ def admin_logout():
 @app.route('/admin')
 @admin_required
 def admin_dashboard():
-    from google_sheets import list_event_sheets, get_certificate_configs
+    from google_sheets import list_event_sheets, get_certificate_configs, list_drive_templates
     from certificates import DEFAULT_LAYOUT
 
     sheets = []
     configs = {}
+    drive_templates = []
+    local_templates = []
     load_error = None
     try:
         sheets = list_event_sheets()
         configs = get_certificate_configs()
+        drive_templates = list_drive_templates()
     except Exception as e:
-        load_error = str(e)
+        app.logger.error(f"Admin dashboard Google Sheets error: {e}")
+        load_error = "Unable to load Google Sheets data. Please verify Certificate_Configs and Drive permissions."
+
+    cert_dir = os.path.join(app.root_path, 'static', 'certificates')
+    if os.path.isdir(cert_dir):
+        mime_map = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf'}
+        for fn in sorted(os.listdir(cert_dir)):
+            ext = os.path.splitext(fn)[1].lower()
+            if ext in mime_map:
+                local_templates.append({"id": f"local:{fn}", "name": fn, "mimeType": mime_map[ext]})
 
     return render_template(
         'admin.html',
         csrf_token=_get_csrf_token(),
         sheets=sheets,
         configs=configs,
+        drive_templates=drive_templates,
+        local_templates=local_templates,
         default_layout=DEFAULT_LAYOUT,
         load_error=load_error,
         admin_user=session.get('admin_user', 'admin'),
@@ -642,21 +662,67 @@ def admin_upload_template():
     if not is_valid_magic:
         return jsonify({"error": "File content does not match its extension."}), 400
 
-    from google_sheets import upload_certificate_template
-    safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', file.filename)
+    safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', os.path.basename(file.filename))
     mime_type = allowed[ext]
-    file_id = upload_certificate_template(safe_name, raw_bytes, mime_type)
-    return jsonify({"file_id": file_id, "mime_type": mime_type})
+
+    # Compress oversized PNG/JPEG uploads to minimize bandwidth and storage usage
+    if mime_type in ('image/png', 'image/jpeg'):
+        try:
+            from PIL import Image
+            img = Image.open(io.BytesIO(raw_bytes))
+            if img.width > 2200:
+                img.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
+            opt_buf = io.BytesIO()
+            if mime_type == 'image/jpeg':
+                img.convert('RGB').save(opt_buf, format='JPEG', quality=85, optimize=True)
+            else:
+                img.save(opt_buf, format='PNG', optimize=True)
+            if len(opt_buf.getvalue()) < len(raw_bytes):
+                raw_bytes = opt_buf.getvalue()
+        except Exception:
+            pass
+
+    # Save locally to static/certificates/ when not on read-only Vercel filesystem
+    if os.environ.get('VERCEL') != '1':
+        cert_dir = os.path.join(app.root_path, 'static', 'certificates')
+        os.makedirs(cert_dir, exist_ok=True)
+        with open(os.path.join(cert_dir, safe_name), 'wb') as f:
+            f.write(raw_bytes)
+        return jsonify({"file_id": f"local:{safe_name}", "mime_type": mime_type})
+
+    try:
+        from google_sheets import upload_certificate_template
+        file_id = upload_certificate_template(safe_name, raw_bytes, mime_type)
+        return jsonify({"file_id": file_id, "mime_type": mime_type})
+    except Exception as e:
+        app.logger.error(f"Drive template upload failed: {e}")
+        return jsonify({"error": "Drive upload blocked by Service Account quota. Upload the PNG/PDF to your Google Drive folder manually and select it from the dropdown."}), 400
 
 
-@app.route('/admin/api/template/<file_id>')
+@app.route('/admin/api/template/<path:file_id>')
 @admin_required
 def admin_get_template(file_id):
-    if not re.match(r'^[A-Za-z0-9_-]{10,128}$', file_id):
+    if '..' in file_id or not re.match(r'^(local:)?[A-Za-z0-9._-]{3,128}$', file_id):
         return jsonify({"error": "Invalid file ID"}), 400
     from google_sheets import download_certificate_template
     data_bytes, mime_type = download_certificate_template(file_id)
-    return Response(data_bytes, mimetype=mime_type)
+
+    if request.args.get('preview') == '1' and mime_type in ('image/png', 'image/jpeg'):
+        try:
+            from PIL import Image
+            img = Image.open(io.BytesIO(data_bytes)).convert('RGB')
+            if img.width > 1400:
+                img.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            prev_buf = io.BytesIO()
+            img.save(prev_buf, format='JPEG', quality=78, optimize=True)
+            data_bytes = prev_buf.getvalue()
+            mime_type = 'image/jpeg'
+        except Exception:
+            pass
+
+    resp = Response(data_bytes, mimetype=mime_type)
+    resp.headers['Cache-Control'] = 'private, max-age=3600'
+    return resp
 
 
 @app.route('/admin/api/save-config', methods=['POST'])
@@ -716,7 +782,8 @@ def claim_certificate():
         all_configs = get_certificate_configs()
         configs = {k: v for k, v in all_configs.items() if v.get('enabled') == '1' and v.get('template_file_id')}
     except Exception as e:
-        error = f"Unable to load certificate events: {e}"
+        app.logger.error(f"Certificate config load failed: {e}")
+        error = "Certificate service is temporarily unavailable. Please try again shortly."
 
     selected_slug = (request.form.get('event_slug') or request.args.get('event', '')).strip().lower()
     roll = request.form.get('roll', '').strip().upper()

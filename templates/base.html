@@ -173,11 +173,13 @@
             }, 4000);
         }
     </script>
-    <!-- Vercel Web Analytics -->
+    {% if is_vercel %}
+    <!-- Vercel Web Analytics (production only) -->
     <script>
         window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
     </script>
     <script defer src="/_vercel/insights/script.js"></script>
+    {% endif %}
 </head>
 
 <body>

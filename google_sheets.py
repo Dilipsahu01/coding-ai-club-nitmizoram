@@ -715,6 +715,22 @@ def get_event_participants(sheet_id, only_participated=False):
     return participants
 
 
+def list_drive_templates():
+    """Lists PNG, JPEG, and PDF files uploaded into GOOGLE_DRIVE_FOLDER_ID."""
+    folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
+    if not folder_id:
+        return []
+    _, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    query = (
+        f"'{folder_id}' in parents and trashed = false "
+        "and (mimeType = 'image/png' or mimeType = 'image/jpeg' or mimeType = 'application/pdf')"
+    )
+    results = drive_service.files().list(
+        q=query, spaces='drive', fields='files(id, name, mimeType)', orderBy='name'
+    ).execute()
+    return results.get('files', [])
+
+
 def upload_certificate_template(filename, file_bytes, mime_type):
     """Uploads a PNG, JPEG, or PDF certificate template to Google Drive."""
     import io
@@ -734,7 +750,17 @@ def upload_certificate_template(filename, file_bytes, mime_type):
 
 
 def download_certificate_template(file_id):
-    """Downloads a certificate template from Google Drive (cached in memory)."""
+    """Loads a certificate template from static/certificates/ ('local:...') or Google Drive."""
+    if file_id.startswith("local:"):
+        safe_name = os.path.basename(file_id[len("local:"):])
+        local_path = os.path.join(os.path.dirname(__file__), "static", "certificates", safe_name)
+        if not os.path.isfile(local_path):
+            raise FileNotFoundError(f"Local template '{safe_name}' not found.")
+        ext = os.path.splitext(safe_name)[1].lower()
+        mime_map = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf'}
+        with open(local_path, 'rb') as f:
+            return f.read(), mime_map.get(ext, 'application/octet-stream')
+
     if file_id in _template_cache:
         return _template_cache[file_id]
 
