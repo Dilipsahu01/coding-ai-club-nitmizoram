@@ -766,10 +766,33 @@ def admin_get_participants():
 # STUDENT CERTIFICATE CLAIM & DOWNLOAD (/certificate)
 # ==============================================================================
 
+@app.route('/api/certificate-events')
+def api_certificate_events():
+    from google_sheets import get_certificate_configs
+    try:
+        all_configs = get_certificate_configs()
+        items = [
+            {"slug": k, "title": v.get("event_title", k)}
+            for k, v in all_configs.items()
+            if v.get("enabled") == "1" and v.get("template_file_id")
+        ]
+        return jsonify({"events": items})
+    except Exception as e:
+        app.logger.error(f"Certificate events API failed: {e}")
+        return jsonify({"events": [], "error": "Unable to load events"}), 503
+
+
 @app.route('/certificate', methods=['GET', 'POST'])
 @limiter.limit("15 per minute", methods=["POST"], error_message="Too many requests. Please wait a minute.")
 def claim_certificate():
-    from google_sheets import get_certificate_configs
+    from google_sheets import get_certificate_configs, _configs_cache
+
+    selected_slug = (request.form.get('event_slug') or request.args.get('event', '')).strip().lower()
+    roll = request.form.get('roll', '').strip().upper()
+
+    # On cold GET, render page shell immediately (~2ms) and let client fetch /api/certificate-events
+    if request.method == 'GET' and _configs_cache["data"] is None:
+        return render_template('certificate.html', configs={}, selected_slug=selected_slug, roll=roll, error=None, async_load=True)
 
     configs = {}
     error = None
@@ -779,9 +802,6 @@ def claim_certificate():
     except Exception as e:
         app.logger.error(f"Certificate config load failed: {e}")
         error = "Certificate service is temporarily unavailable. Please try again shortly."
-
-    selected_slug = (request.form.get('event_slug') or request.args.get('event', '')).strip().lower()
-    roll = request.form.get('roll', '').strip().upper()
 
     if request.method == 'POST' and not error:
         from google_sheets import (

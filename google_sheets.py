@@ -628,7 +628,7 @@ def _get_or_create_system_sheet(sheet_name, headers):
 
     ss = gspread_client.open_by_key(spreadsheet_id)
     sheet = ss.sheet1
-    if spreadsheet_id not in _headers_initialized:
+    if headers and spreadsheet_id not in _headers_initialized:
         if not sheet.row_values(1):
             sheet.append_row(headers, value_input_option="USER_ENTERED")
         _headers_initialized.add(spreadsheet_id)
@@ -798,8 +798,12 @@ def get_certificate_configs(force_refresh=False):
         return _configs_cache["data"]
 
     import json
-    sheet = _get_or_create_system_sheet("Certificate_Configs", _CONFIG_HEADERS)
+    sheet = _get_or_create_system_sheet("Certificate_Configs", None)
     rows = sheet.get_all_values()
+    if not rows:
+        sheet.append_row(_CONFIG_HEADERS, value_input_option="USER_ENTERED")
+        rows = [_CONFIG_HEADERS]
+    _headers_initialized.add(sheet.spreadsheet.id)
     configs = {}
     if len(rows) >= 2:
         headers = rows[0]
