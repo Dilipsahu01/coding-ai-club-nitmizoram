@@ -752,10 +752,13 @@ def admin_get_participants():
     if not re.match(r'^[A-Za-z0-9_-]{10,128}$', sheet_id):
         return jsonify({"error": "Invalid sheet ID"}), 400
 
-    from google_sheets import get_event_participants
+    from google_sheets import get_event_participants, get_google_clients
+    gspread_client, _ = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    sheet_title = gspread_client.open_by_key(sheet_id).title
     participants = get_event_participants(sheet_id, only_participated=only_part)
     emails = sorted({p['email'] for p in participants if p.get('email')})
     return jsonify({
+        "sheet_title": sheet_title,
         "count": len(participants),
         "email_count": len(emails),
         "emails": emails,

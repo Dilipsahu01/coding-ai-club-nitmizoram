@@ -104,6 +104,13 @@
 
             <hr style="margin: 8px 0 16px 0;">
             <h3 style="margin-bottom: 10px;">4. Pre-Filled BCC Mail Dispatch</h3>
+            <label for="mailSheetSelect" style="font-weight: 600; font-size: 0.85rem;">Target Participant Sheet</label>
+            <select id="mailSheetSelect" style="width: 100%; padding: 8px; margin: 6px 0 10px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- Select Target Sheet --</option>
+                {% for s in sheets %}
+                <option value="{{ s.id }}" data-name="{{ s.name }}">{{ s.name }}</option>
+                {% endfor %}
+            </select>
             <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
                 <select id="mailFilter" style="padding: 8px; border-radius: 8px; border: 1px solid var(--border);">
                     <option value="1">Verified Participants Only (Participated == 1)</option>
@@ -536,11 +543,20 @@
         saveDraftLocally();
     });
 
+    function syncMailSheetFromConfig(sheetId) {
+        const mailSel = document.getElementById('mailSheetSelect');
+        if (mailSel && sheetId) {
+            mailSel.value = sheetId;
+            mailSel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    }
+
     document.getElementById('sheetSelect').addEventListener('change', function (e) {
         const opt = e.target.selectedOptions[0];
         if (opt && opt.dataset.name && !document.getElementById('eventTitle').value) {
             document.getElementById('eventTitle').value = opt.dataset.name;
         }
+        syncMailSheetFromConfig(e.target.value);
     });
 
     document.getElementById('savedConfigSelect').addEventListener('change', function (e) {
@@ -548,6 +564,7 @@
         if (!slug || !SAVED_CONFIGS[slug]) return;
         const cfg = SAVED_CONFIGS[slug];
         document.getElementById('sheetSelect').value = cfg.sheet_id || '';
+        document.getElementById('sheetSelect').dispatchEvent(new Event('change', { bubbles: true }));
         document.getElementById('eventTitle').value = cfg.event_title || '';
         document.getElementById('roleLabel').value = cfg.role_label || 'Certificate of Participation';
         document.getElementById('issueDate').value = cfg.issue_date || '';
@@ -557,6 +574,7 @@
         document.getElementById('templateMime').value = cfg.template_mime || '';
         layout = Object.assign(JSON.parse(JSON.stringify(DEFAULT_LAYOUT)), cfg.layout || {});
         syncFieldInputs();
+        syncMailSheetFromConfig(cfg.sheet_id || '');
         if (cfg.template_file_id) {
             loadPreviewFromUrl('/admin/api/template/' + encodeURIComponent(cfg.template_file_id) + '?preview=1', cfg.template_mime);
         } else {
@@ -641,15 +659,25 @@
     document.getElementById('saveConfigBtn').addEventListener('click', syncConfigToDrive);
     document.getElementById('modalSyncBtn').addEventListener('click', syncConfigToDrive);
 
+    function clearStaleMailRecipients() {
+        document.getElementById('mailActions').style.display = "none";
+        document.getElementById('bccListBox').value = "";
+        document.getElementById('emailStatus').textContent = "";
+    }
+
+    document.getElementById('mailSheetSelect').addEventListener('change', clearStaleMailRecipients);
+    document.getElementById('mailFilter').addEventListener('change', clearStaleMailRecipients);
+
     document.getElementById('fetchEmailsBtn').addEventListener('click', async function () {
-        const sheetId = document.getElementById('sheetSelect').value;
+        const mailSheetSel = document.getElementById('mailSheetSelect');
+        const sheetId = mailSheetSel.value;
         const onlyPart = document.getElementById('mailFilter').value;
         const statusEl = document.getElementById('emailStatus');
         if (!sheetId) {
-            statusEl.textContent = "Select a Participant Google Sheet first.";
+            statusEl.textContent = "Select a Target Participant Sheet in Section 4 first.";
             return;
         }
-        statusEl.textContent = "Loading recipients from Google Sheets...";
+        statusEl.textContent = "Loading recipients from selected Google Sheet...";
         try {
             const res = await fetch('/admin/api/participants?sheet_id=' + encodeURIComponent(sheetId) + '&only_participated=' + encodeURIComponent(onlyPart));
             const data = await res.json();
@@ -657,9 +685,10 @@
                 statusEl.textContent = "Error: " + (data.error || res.status);
                 return;
             }
-            statusEl.textContent = "Found " + data.email_count + " unique participant email(s).";
+            const verifiedName = data.sheet_title || (mailSheetSel.selectedOptions[0] ? mailSheetSel.selectedOptions[0].textContent : 'Selected Sheet');
+            statusEl.textContent = "Loaded " + data.email_count + " unique email(s) from \"" + verifiedName + "\".";
             const bccStr = data.emails.join(',');
-            const title = document.getElementById('eventTitle').value.trim() || "Coding & AI Club Event";
+            const title = document.getElementById('eventTitle').value.trim() || verifiedName;
             const slug = document.getElementById('savedConfigSelect').value || title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
             const certLink = window.location.origin + "/certificate?event=" + encodeURIComponent(slug);
             const subject = encodeURIComponent("Certificate Available: " + title + " | Coding & AI Club, NIT Mizoram");
