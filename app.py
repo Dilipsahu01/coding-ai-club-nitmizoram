@@ -564,7 +564,8 @@ def admin_login():
         expected_user = os.environ.get('ADMIN_USERNAME', 'admin').strip()
         expected_hash = os.environ.get('ADMIN_PASSWORD_HASH', '').strip()
         if not expected_hash:
-            return render_template('admin_login.html', csrf_token=_get_csrf_token(), error="Admin login is not configured on this server (missing ADMIN_PASSWORD_HASH)."), 503
+            app.logger.error("Admin login attempted while ADMIN_PASSWORD_HASH is not configured.")
+            return render_template('admin_login.html', csrf_token=_get_csrf_token(), error="Invalid username or password."), 401
 
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')

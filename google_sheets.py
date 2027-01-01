@@ -850,13 +850,10 @@ def verify_participant_eligibility(config, roll_number):
 
     participants = get_event_participants(config["sheet_id"], only_participated=False)
     match = next((p for p in participants if p["roll"] == roll_upper), None)
-    if not match:
-        return {"eligible": False, "reason": f"Roll number {roll_upper} was not found in {config['event_title']}."}
-
-    if config.get("eligibility_mode") != "all_registered" and match["participated"] != "1":
+    if not match or (config.get("eligibility_mode") != "all_registered" and match["participated"] != "1"):
         return {
             "eligible": False,
-            "reason": f"Roll number {roll_upper} is registered, but participation has not been marked (Participated = 0)."
+            "reason": "No eligible certificate record found for the provided details."
         }
 
     return {"eligible": True, "participant": match}
