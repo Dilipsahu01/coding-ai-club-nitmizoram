@@ -390,17 +390,17 @@
             var PLOT_RANGE = 1.1 * Math.sqrt(N_DISKS);
             var SCALE = (canvas.width / 2) / PLOT_RANGE;
 
-            // Precompute 500 phyllotaxis disks once using club blue palette blended into white
+            // Precompute 500 phyllotaxis disks: dark navy (#0a1f44) at center -> ice blue (#8ab4f8) -> invisible at outer edge
             var disks = [];
             for (var i = 1; i <= N_DISKS; i++) {
                 var r = Math.sqrt(i / 1.2);
                 var tRatio = i / N_DISKS;
                 var fade = Math.pow(tRatio, 2.5);
-                var alpha = Math.max(0.02, 1 - fade);
-                // Blend from deep navy (#0a1f44) -> royal (#1d4ed8) -> ice blue (#8ab4f8)
-                var R = Math.round(10 + (1 - tRatio) * 128);
-                var G = Math.round(31 + (1 - tRatio) * 149);
-                var B = Math.round(68 + (1 - tRatio) * 180);
+                var alpha = Math.max(0, 1 - fade);
+                // Inner (tRatio -> 0): dark #0a1f44; Outer (tRatio -> 1): #8ab4f8 fading to 0 alpha
+                var R = Math.round(10 + tRatio * 128);
+                var G = Math.round(31 + tRatio * 149);
+                var B = Math.round(68 + tRatio * 180);
                 disks.push({
                     x: r * Math.sin(GOLDEN_ANGLE * i) * SCALE,
                     y: r * Math.cos(GOLDEN_ANGLE * i) * SCALE,
