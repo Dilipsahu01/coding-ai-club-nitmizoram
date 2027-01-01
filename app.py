@@ -836,7 +836,8 @@ def claim_certificate():
                     issue_date,
                 )
                 tpl_bytes, tpl_mime = download_certificate_template(cfg['template_file_id'])
-                verify_url = f"{request.url_root.rstrip('/')}/verify/{record['cert_id']}"
+                public_base = os.environ.get('PUBLIC_SITE_URL', 'https://coding-ai-club-nitmizoram.vercel.app').rstrip('/')
+                verify_url = f"{public_base}/verify/{quote(record['cert_id'])}"
                 pdf_bytes = render_certificate_pdf(
                     tpl_bytes,
                     tpl_mime,
