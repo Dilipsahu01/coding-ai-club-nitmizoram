@@ -267,7 +267,107 @@
                 links.classList.remove("show");
                 navbar.classList.remove("expanded");
             }
+            document.querySelectorAll('.club-select.is-open').forEach(function (el) {
+                if (!el.contains(event.target)) {
+                    el.classList.remove('is-open');
+                    var btn = el.querySelector('.club-select-trigger');
+                    if (btn) btn.setAttribute('aria-expanded', 'false');
+                }
+            });
         });
+
+        // Custom accessible dropdown enhancement replacing OS-default <select> menus
+        (function initCustomSelects() {
+            function upgradeSelect(sel) {
+                if (sel.dataset.customSelect === 'true' || sel.multiple) return;
+                sel.dataset.customSelect = 'true';
+
+                var wrapper = document.createElement('div');
+                wrapper.className = 'club-select';
+                var parentStyle = sel.getAttribute('style') || '';
+                if (parentStyle.indexOf('width: 100%') === -1 && !sel.closest('.contact-form')) {
+                    wrapper.classList.add('club-select--inline');
+                }
+
+                sel.parentNode.insertBefore(wrapper, sel);
+                wrapper.appendChild(sel);
+                sel.classList.add('club-select-native');
+
+                var trigger = document.createElement('button');
+                trigger.type = 'button';
+                trigger.className = 'club-select-trigger';
+                trigger.setAttribute('aria-haspopup', 'listbox');
+                trigger.setAttribute('aria-expanded', 'false');
+
+                var labelSpan = document.createElement('span');
+                labelSpan.className = 'club-select-label';
+                trigger.appendChild(labelSpan);
+
+                trigger.insertAdjacentHTML('beforeend', '<svg class="club-select-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>');
+
+                var menu = document.createElement('div');
+                menu.className = 'club-select-menu';
+                menu.setAttribute('role', 'listbox');
+
+                wrapper.appendChild(trigger);
+                wrapper.appendChild(menu);
+
+                function syncFromNative() {
+                    var opt = sel.options[sel.selectedIndex];
+                    labelSpan.textContent = opt ? opt.textContent : 'Select...';
+                    menu.innerHTML = '';
+                    Array.prototype.forEach.call(sel.options, function (o, idx) {
+                        var item = document.createElement('button');
+                        item.type = 'button';
+                        item.className = 'club-select-option' + (idx === sel.selectedIndex ? ' is-selected' : '');
+                        item.setAttribute('role', 'option');
+                        item.setAttribute('aria-selected', idx === sel.selectedIndex ? 'true' : 'false');
+                        item.textContent = o.textContent;
+                        if (o.disabled) item.disabled = true;
+                        item.addEventListener('click', function () {
+                            sel.selectedIndex = idx;
+                            sel.dispatchEvent(new Event('change', { bubbles: true }));
+                            syncFromNative();
+                            wrapper.classList.remove('is-open');
+                            trigger.setAttribute('aria-expanded', 'false');
+                            trigger.focus();
+                        });
+                        menu.appendChild(item);
+                    });
+                }
+
+                trigger.addEventListener('click', function (e) {
+                    e.stopPropagation();
+                    var wasOpen = wrapper.classList.contains('is-open');
+                    document.querySelectorAll('.club-select.is-open').forEach(function (other) {
+                        other.classList.remove('is-open');
+                        var b = other.querySelector('.club-select-trigger');
+                        if (b) b.setAttribute('aria-expanded', 'false');
+                    });
+                    if (!wasOpen) {
+                        syncFromNative();
+                        wrapper.classList.add('is-open');
+                        trigger.setAttribute('aria-expanded', 'true');
+                    }
+                });
+
+                sel.addEventListener('change', syncFromNative);
+                syncFromNative();
+            }
+
+            document.addEventListener('DOMContentLoaded', function () {
+                document.querySelectorAll('select').forEach(upgradeSelect);
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') {
+                    document.querySelectorAll('.club-select.is-open').forEach(function (el) {
+                        el.classList.remove('is-open');
+                        var btn = el.querySelector('.club-select-trigger');
+                        if (btn) btn.setAttribute('aria-expanded', 'false');
+                    });
+                }
+            });
+        })();
     </script>
     <main style="flex:1;display:flex;flex-direction:column;">
         {% block content %}{% endblock %}
