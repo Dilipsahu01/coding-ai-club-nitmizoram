@@ -185,7 +185,7 @@
 
 <body>
     <div id="clubLoader" class="club-loader-overlay" aria-hidden="true">
-        <canvas id="clubLoaderCanvas" class="club-loader-canvas" width="240" height="240"></canvas>
+        <canvas id="clubLoaderCanvas" class="club-loader-canvas" width="280" height="280"></canvas>
         <div id="clubLoaderStatus" class="club-loader-status">LOADING...</div>
     </div>
     <div id="toast-container"></div>
@@ -384,67 +384,46 @@
             var ctx = canvas.getContext('2d');
             var rafId = null;
             var delayTimer = null;
-            var phase = 0;
+            var angle = 0;
+            var GOLDEN_ANGLE = 2 * Math.PI * (Math.sqrt(5) - 1) / 2.0;
+            var N_DISKS = 500;
+            var PLOT_RANGE = 1.1 * Math.sqrt(N_DISKS);
+            var SCALE = (canvas.width / 2) / PLOT_RANGE;
+
+            // Precompute 500 phyllotaxis disks once using club blue palette blended into white
+            var disks = [];
+            for (var i = 1; i <= N_DISKS; i++) {
+                var r = Math.sqrt(i / 1.2);
+                var tRatio = i / N_DISKS;
+                var fade = Math.pow(tRatio, 2.5);
+                var alpha = Math.max(0.02, 1 - fade);
+                // Blend from deep navy (#0a1f44) -> royal (#1d4ed8) -> ice blue (#8ab4f8)
+                var R = Math.round(10 + (1 - tRatio) * 128);
+                var G = Math.round(31 + (1 - tRatio) * 149);
+                var B = Math.round(68 + (1 - tRatio) * 180);
+                disks.push({
+                    x: r * Math.sin(GOLDEN_ANGLE * i) * SCALE,
+                    y: r * Math.cos(GOLDEN_ANGLE * i) * SCALE,
+                    rad: Math.max(0.8, 0.04 * (5 + Math.pow(i, 0.4)) * SCALE),
+                    color: 'rgba(' + R + ',' + G + ',' + B + ',' + alpha.toFixed(3) + ')'
+                });
+            }
 
             function drawWave() {
                 var w = canvas.width, h = canvas.height;
-                var cx = w / 2, cy = h / 2;
                 ctx.clearRect(0, 0, w, h);
-
-                // 3 layered circular-helical spiral waves in club blues (#0a1f44, #102a56, #8ab4f8)
-                var layers = [
-                    { rBase: 76, amp1: 11, amp2: 5, petals: 6, speed: 1.0, color: '#0a1f44', width: 2.6, alpha: 0.9 },
-                    { rBase: 58, amp1: 9, amp2: 4, petals: 5, speed: -1.35, color: '#102a56', width: 2.2, alpha: 0.78 },
-                    { rBase: 40, amp1: 7, amp2: 3, petals: 4, speed: 1.8, color: '#8ab4f8', width: 2.4, alpha: 0.95 }
-                ];
-
-                layers.forEach(function (L) {
-                    ctx.save();
-                    ctx.globalAlpha = L.alpha;
-                    ctx.strokeStyle = L.color;
-                    ctx.lineWidth = L.width;
+                ctx.save();
+                ctx.translate(w / 2, h / 2);
+                ctx.rotate(angle);
+                for (var j = 0; j < disks.length; j++) {
+                    var d = disks[j];
+                    ctx.fillStyle = d.color;
                     ctx.beginPath();
-                    for (var i = 0; i <= 180; i++) {
-                        var theta = (i / 180) * Math.PI * 2;
-                        var spiral = Math.sin(theta * L.petals - phase * L.speed) * L.amp1
-                                   + Math.cos(theta * (L.petals - 2) + phase * L.speed * 1.4) * L.amp2;
-                        var r = L.rBase + spiral;
-                        var x = cx + Math.cos(theta + phase * 0.25 * L.speed) * r;
-                        var y = cy + Math.sin(theta + phase * 0.25 * L.speed) * r;
-                        if (i === 0) ctx.moveTo(x, y);
-                        else ctx.lineTo(x, y);
-                    }
-                    ctx.closePath();
-                    ctx.stroke();
-                    ctx.restore();
-                });
-
-                // Helical spiral arms & orbiting nodes
-                for (var arm = 0; arm < 3; arm++) {
-                    var baseA = phase * 1.4 + (arm * Math.PI * 2) / 3;
-                    ctx.strokeStyle = 'rgba(138, 180, 248, 0.45)';
-                    ctx.lineWidth = 1.6;
-                    ctx.beginPath();
-                    for (var s = 0; s <= 28; s++) {
-                        var t = s / 28;
-                        var sr = 10 + t * 72;
-                        var sa = baseA + t * 2.4;
-                        var sx = cx + Math.cos(sa) * sr;
-                        var sy = cy + Math.sin(sa) * sr;
-                        if (s === 0) ctx.moveTo(sx, sy);
-                        else ctx.lineTo(sx, sy);
-                    }
-                    ctx.stroke();
-
-                    var nx = cx + Math.cos(baseA + 2.4) * 82;
-                    var ny = cy + Math.sin(baseA + 2.4) * 82;
-                    ctx.fillStyle = arm === 0 ? '#0a1f44' : '#8ab4f8';
-                    ctx.beginPath();
-                    ctx.arc(nx, ny, 3.8, 0, Math.PI * 2);
+                    ctx.arc(d.x, d.y, d.rad, 0, Math.PI * 2);
                     ctx.fill();
                 }
-
-                phase += 0.045;
+                ctx.restore();
+                angle += 0.018;
                 rafId = requestAnimationFrame(drawWave);
             }
 
