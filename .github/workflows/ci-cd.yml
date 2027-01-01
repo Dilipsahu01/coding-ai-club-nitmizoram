@@ -48,7 +48,7 @@ jobs:
 
       - name: Code Quality & Syntax Checks (Flake8)
         run: |
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=.venv,venv
+          flake8 . --count --select=E9,F63,F7,F82,F401 --show-source --statistics --exclude=.venv,venv
 
       - name: HTML Template Validation (HTMLHint)
         run: |

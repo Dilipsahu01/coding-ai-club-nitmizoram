@@ -19,7 +19,6 @@ import importlib
 import time
 import re
 import data
-import threading
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
@@ -347,7 +346,6 @@ def apply_form(form_id):
         return redirect(redirect_url, code=302)
 
     if request.method == 'POST':
-        import re
         submission = {}
         for field in form_data['fields']:
             base_name = field.replace('-comp', '')
