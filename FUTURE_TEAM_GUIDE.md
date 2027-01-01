@@ -33,7 +33,7 @@ Contains official announcements and notice items:
 - `"prefill"`: Configures pre-populated topic and body text for application forms.
 
 #### C. Leadership & Core Committee (`TEAM_DATA`)
-Categorized lists (`mentors`, `founding`, `core`, `coordinators`). To add a team member:
+Categorized lists (`mentors`, `core`, `coordinators`). To add a team member:
 ```python
 {"name": "Student Name", "role": "Position Title", "badge": "Lead", "image": "images/filename.jpg"}
 ```

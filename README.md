@@ -131,14 +131,15 @@ The platform is engineered with a strict separation of concerns, separating cont
 This repository incorporates a GitHub Actions CI/CD Pipeline (`.github/workflows/ci-cd.yml`):
 
 1. **Quality Gate (`test-and-lint` Job)**:
-   Triggered on every push or pull request to `main` or `development` branches. Executes:
+   Triggered on every push or pull request targeting `main`. Executes:
    - Python compilation check (`app.py`, `data.py`, `google_sheets.py`).
-   - Flake8 code syntax and import verification.
+   - Flask app import verification.
+   - Flake8 code syntax and lint checks.
    - HTMLHint template structural validation.
    - Unit test execution (`tests/test_routes.py`, `tests/test_sanitization.py`).
 
 2. **Gated Deployment (`deploy` Job)**:
-   Executes deployment on Vercel Production only when all test cases pass on `main`.
+   Executes deployment on Vercel Production only after all `test-and-lint` checks succeed on `main`.
 
 ---
 
@@ -147,6 +148,7 @@ This repository incorporates a GitHub Actions CI/CD Pipeline (`.github/workflows
 - [FUTURE_TEAM_GUIDE.md](./FUTURE_TEAM_GUIDE.md): Technical maintenance manual for future web team coordinators.
 - [WEBSITE_ARCHITECTURE.md](./WEBSITE_ARCHITECTURE.md): Architectural blueprint and security specification.
 - [IMPORTANT.md](./IMPORTANT.md): Operational guidelines for event management and Google Drive permissions.
+- [Security Policy](./.github/SECURITY.md): Responsible vulnerability disclosure guidelines.
 
 ---
 

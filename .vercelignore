@@ -1,2 +1,5 @@
 *.HEIC
 *.heic
+tests/
+*.md
+.github/
