@@ -92,10 +92,6 @@ TEAM_DATA = {
         {"name": "Dr. Sukanta Roy", "role": "Faculty Mentor", "badge": "Faculty", "image": "https://ui-avatars.com/api/?name=S&background=random&color=fff&size=200"},
         {"name": "Mr. Bishal Sinha", "role": "PhD Mentor", "badge": "Research", "image": "https://ui-avatars.com/api/?name=B&background=random&color=fff&size=200"}
     ],
-    "founding": [
-        {"name": "Pragya", "role": "Founding Member (4th Year, IIT Madras)", "badge": "Founder", "image": "images/pragya.jpg"},
-        {"name": "Rishabh Shukla", "role": "Founding Member (4th Year, IIT Madras)", "badge": "Founder", "image": "images/rishabh.jpg"}
-    ],
     "core": [
         {"name": "Routhu Deva Varshini", "role": "President", "badge": "President", "image": "images/varshini.jpg"},
         {"name": "Dilip Sahu", "role": "Vice-President", "badge": "VP", "image": "images/dilip.jpg"},
