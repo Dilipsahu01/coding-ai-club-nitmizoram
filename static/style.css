@@ -20,8 +20,83 @@
     --shadow-sm: 0 2px 8px rgba(10, 31, 68, 0.08);
     --shadow-md: 0 6px 24px rgba(10, 31, 68, 0.12);
     --shadow-lg: 0 12px 40px rgba(10, 31, 68, 0.18);
-    --radius: 14px;
+    --radius: 0.875rem;
+    --radius-sm: 0.5rem;
     --transition: 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+
+    /* Fluid Spacing & Layout Tokens */
+    --space-2xs: clamp(0.25rem, 0.5vw, 0.4rem);
+    --space-xs: clamp(0.5rem, 1vw, 0.75rem);
+    --space-sm: clamp(0.75rem, 1.5vw, 1.125rem);
+    --space-md: clamp(1rem, 2.2vw, 1.5rem);
+    --space-lg: clamp(1.5rem, 3vw, 2.25rem);
+    --text-sm: clamp(0.82rem, 1.4vw, 0.9rem);
+    --text-base: clamp(0.92rem, 1.6vw, 1rem);
+    --card-min-w: min(100%, 18.75rem);
+    --card-max-w: 23.75rem;
+}
+
+/* ─── Fluid Portal Grid & Cards ───────────────── */
+.portal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(var(--card-min-w), 1fr));
+    gap: var(--space-md);
+    width: 100%;
+    margin-top: var(--space-lg);
+}
+
+.portal-card {
+    width: 100%;
+    max-width: var(--card-max-w);
+    margin: 0 auto;
+    padding: var(--space-md);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: center;
+}
+
+.portal-card h3 {
+    margin-bottom: var(--space-xs);
+    text-align: center;
+}
+
+.portal-card p {
+    margin-bottom: var(--space-sm);
+    text-align: center;
+}
+
+.portal-btn-row {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4%;
+    width: 100%;
+    align-items: center;
+}
+
+.portal-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+    text-align: center;
+}
+
+.portal-btn-half {
+    flex: 1 1 48%;
+    width: 48%;
+    padding: var(--space-xs) var(--space-2xs);
+}
+
+.portal-btn-secondary {
+    background: var(--secondary);
+}
+
+.portal-btn-primary {
+    background: var(--primary);
 }
 
 /* ─── Reset & Base ────────────────────────────── */
