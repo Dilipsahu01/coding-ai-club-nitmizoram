@@ -2,18 +2,32 @@ name: CI/CD Pipeline & Vercel Deployment
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test-and-lint:
-    name: Run Test Suite & Linting
+  lint-and-security:
+    name: Lint, Syntax & Security Checks
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Verify No Secret Files Committed
+        run: |
+          if git ls-files | grep -iE '^\.env$|\.(pem|key|cert)$|service_account.*\.json$|credential.*\.json$'; then
+            echo "ERROR: Sensitive file tracked in git!"
+            exit 1
+          fi
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -25,7 +39,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install Dependencies
+      - name: Install Python Dependencies
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
@@ -33,47 +47,59 @@ jobs:
 
       - name: Check Python Syntax & Compilation
         run: |
-          python -m py_compile app.py data.py google_sheets.py
+          python -m py_compile app.py data.py google_sheets.py certificates.py
 
       - name: Check Flask App Import Integrity
         run: |
           python -c "from app import app; print('Flask application imported cleanly')"
 
-      - name: Code Quality & Syntax Checks (Flake8)
+      - name: Code Quality & Unused Import Checks (Flake8)
         run: |
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=.venv,venv
+          flake8 . --count --select=E9,F63,F7,F82,F401 --show-source --statistics --exclude=.venv,venv
 
       - name: HTML Template Validation (HTMLHint)
         run: |
           npx --yes htmlhint "**/*.html" --config .htmlhintrc
 
-      - name: Run Unit Test Suite
-        run: |
-          PYTHONPATH=. python -m unittest discover -s tests -p "test_*.py"
-
-  deploy:
-    name: Deploy to Vercel Production
-    needs: test-and-lint
-    if: success() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+  unit-tests:
+    name: Run Test Suite & Linting
+    needs: lint-and-security
     runs-on: ubuntu-latest
-    env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Deploy to Vercel
-        if: env.VERCEL_TOKEN != ''
-        uses: amondnet/vercel-action@v25
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
         with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
-          vercel-args: '--prod'
+          python-version: '3.12'
 
-      - name: Trigger Vercel Deploy Hook
-        if: env.VERCEL_DEPLOY_HOOK != '' && env.VERCEL_TOKEN == ''
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Run Unit Test Suite
+        run: |
+          PYTHONPATH=. python -m unittest discover -s tests -p "test_*.py" -v
+
+  deploy:
+    name: Deploy to Vercel Production
+    needs: [lint-and-security, unit-tests]
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+
+    steps:
+      - name: Verify Deploy Hook Configured
+        run: |
+          if [ -z "$VERCEL_DEPLOY_HOOK" ]; then
+            echo "ERROR: VERCEL_DEPLOY_HOOK secret is not configured."
+            exit 1
+          fi
+
+      - name: Trigger Vercel Production Deploy Hook
         run: |
           curl -fsS -X POST "$VERCEL_DEPLOY_HOOK"

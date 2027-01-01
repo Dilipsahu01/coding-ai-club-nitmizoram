@@ -1,0 +1,714 @@
+<!-- Copyright (c) 2026 Coding & AI Club, NIT Mizoram. All Rights Reserved. -->
+{% extends "base.html" %}
+{% block title %}Admin Certificate Studio – {{ global_data.club_name }}{% endblock %}
+
+{% block content %}
+<section class="section" style="max-width: 1160px; margin: 0 auto;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;">
+        <div>
+            <h2 style="margin-bottom: 4px;">Admin Certificate Studio</h2>
+            <p style="margin: 0;">Signed in as <strong>{{ admin_user }}</strong>. Layout changes auto-save locally and sync to Google Drive only when saved.</p>
+        </div>
+        <form method="POST" action="/admin/logout" style="margin: 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="notice-detail-btn" style="background: #c62828; border-color: #c62828; cursor: pointer;">Logout</button>
+        </form>
+    </div>
+
+    {% if load_error %}
+    <div class="verify-card" style="border-top-color: #c62828; margin-bottom: 24px;">
+        <p style="color: #c62828; margin: 0;"><strong>Google Sheets Warning:</strong> {{ load_error }}</p>
+    </div>
+    {% endif %}
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; text-align: left;">
+        <!-- Left Panel: Event & Template Controls -->
+        <div class="event-card" style="max-width: none; text-align: left; align-items: stretch; padding: 24px;">
+            <h3 style="margin-bottom: 14px;">1. Event &amp; Eligibility Settings</h3>
+
+            <label for="savedConfigSelect" style="font-weight: 600; font-size: 0.88rem;">Load Existing Configuration</label>
+            <select id="savedConfigSelect" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- New Certificate Configuration --</option>
+                {% for slug, cfg in configs.items() %}
+                <option value="{{ slug }}">{{ cfg.event_title }} ({{ 'Active' if cfg.enabled == '1' else 'Disabled' }})</option>
+                {% endfor %}
+            </select>
+
+            <label for="sheetSelect" style="font-weight: 600; font-size: 0.88rem;">Participant Google Sheet</label>
+            <select id="sheetSelect" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- Select Google Sheet --</option>
+                {% for s in sheets %}
+                <option value="{{ s.id }}" data-name="{{ s.name }}">{{ s.name }}</option>
+                {% endfor %}
+            </select>
+
+            <label for="eventTitle" style="font-weight: 600; font-size: 0.88rem;">Event Display Title</label>
+            <input type="text" id="eventTitle" placeholder="e.g. SIH 2026" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;">
+                <div>
+                    <label for="roleLabel" style="font-weight: 600; font-size: 0.85rem;">Credential Title</label>
+                    <input type="text" id="roleLabel" value="Certificate of Participation" style="width: 100%; padding: 8px; margin-top: 4px; border-radius: 8px; border: 1px solid var(--border);">
+                </div>
+                <div>
+                    <label for="issueDate" style="font-weight: 600; font-size: 0.85rem;">Issue Date</label>
+                    <input type="text" id="issueDate" placeholder="e.g. January 1, 2027" style="width: 100%; padding: 8px; margin-top: 4px; border-radius: 8px; border: 1px solid var(--border);">
+                </div>
+            </div>
+
+            <label for="eligibilityMode" style="font-weight: 600; font-size: 0.88rem;">Eligibility Policy</label>
+            <select id="eligibilityMode" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="participated_only">Only Verified Participants (Participated == 1)</option>
+                <option value="all_registered">All Registered Candidates</option>
+            </select>
+
+            <label style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.88rem; margin-bottom: 16px; cursor: pointer;">
+                <input type="checkbox" id="certEnabled" checked>
+                Enable Public Certificate Portal (/certificate)
+            </label>
+
+            <hr style="margin: 10px 0 16px 0;">
+            <h3 style="margin-bottom: 10px;">2. Certificate Template (PNG / JPEG / PDF)</h3>
+            <label for="existingTemplateSelect" style="font-weight: 600; font-size: 0.85rem;">Select Existing Template (Local / Drive)</label>
+            <select id="existingTemplateSelect" style="width: 100%; padding: 8px; margin: 6px 0 12px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- Select or Upload a New File Below --</option>
+                {% for tpl in local_templates %}
+                <option value="{{ tpl.id }}" data-mime="{{ tpl.mimeType }}">[Local] {{ tpl.name }}</option>
+                {% endfor %}
+                {% for tpl in drive_templates %}
+                <option value="{{ tpl.id }}" data-mime="{{ tpl.mimeType }}">[Drive] {{ tpl.name }}</option>
+                {% endfor %}
+            </select>
+            <input type="file" id="templateFile" accept=".png,.jpg,.jpeg,.pdf" style="margin-bottom: 10px;">
+            <button type="button" id="uploadBtn" class="notice-detail-btn" style="width: 100%; cursor: pointer; margin-bottom: 12px;">Upload &amp; Apply Template</button>
+            <input type="hidden" id="templateFileId">
+            <input type="hidden" id="templateMime">
+            <p id="uploadStatus" style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 14px;"></p>
+
+            <button type="button" id="saveConfigBtn" class="notice-detail-btn" style="width: 100%; background: #2e7d32; border-color: #2e7d32; cursor: pointer;">Save &amp; Sync Configuration</button>
+            <p id="draftStatus" style="font-size: 0.78rem; color: var(--text-muted); margin-top: 8px;"></p>
+            <p id="saveStatus" style="font-size: 0.85rem; margin-top: 6px; font-weight: 600;"></p>
+        </div>
+
+        <!-- Right Panel: Certificate Preview & BCC Mail -->
+        <div class="event-card" style="max-width: none; text-align: left; align-items: stretch; padding: 24px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <h3 style="margin: 0;">3. Certificate Layout Canvas</h3>
+                <button type="button" id="openCanvasEditorBtn" class="notice-detail-btn" style="padding: 6px 14px; font-size: 0.82rem; cursor: pointer;">Open Canvas Editor &rarr;</button>
+            </div>
+            <p style="font-size: 0.84rem; margin-bottom: 12px;">Click <strong>Open Canvas Editor</strong> or the preview below to drag fields, customize typography, colors, and multi-language styling.</p>
+
+            <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #eef2f7; margin-bottom: 16px;">
+                <canvas id="previewCanvas" width="800" height="565" style="width: 100%; height: auto; display: block; cursor: pointer;" title="Open Certificate Layout Editor"></canvas>
+            </div>
+
+            <hr style="margin: 8px 0 16px 0;">
+            <h3 style="margin-bottom: 10px;">4. Pre-Filled BCC Mail Dispatch</h3>
+            <label for="mailSheetSelect" style="font-weight: 600; font-size: 0.85rem;">Target Participant Sheet</label>
+            <select id="mailSheetSelect" style="width: 100%; padding: 8px; margin: 6px 0 10px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- Select Target Sheet --</option>
+                {% for s in sheets %}
+                <option value="{{ s.id }}" data-name="{{ s.name }}">{{ s.name }}</option>
+                {% endfor %}
+            </select>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+                <select id="mailFilter" style="padding: 8px; border-radius: 8px; border: 1px solid var(--border);">
+                    <option value="1">Verified Participants Only (Participated == 1)</option>
+                    <option value="0">All Registered Candidates</option>
+                </select>
+                <button type="button" id="fetchEmailsBtn" class="notice-detail-btn" style="cursor: pointer;">Load BCC Recipients</button>
+            </div>
+            <p id="emailStatus" style="font-size: 0.84rem; color: var(--text-muted); margin-bottom: 10px;"></p>
+            <div id="mailActions" style="display: none;">
+                <a id="mailtoLink" href="#" class="notice-detail-btn" style="display: inline-block; margin-bottom: 8px;">Compose Pre-Filled BCC Email</a>
+                <textarea id="bccListBox" rows="3" readonly style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.8rem;"></textarea>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Certificate Layout Editor Modal -->
+<div id="canvasEditorModal" style="display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(10, 31, 68, 0.9); backdrop-filter: blur(4px); padding: 16px; overflow-y: auto;">
+    <div style="max-width: 1280px; margin: 0 auto; background: #ffffff; border-radius: 14px; padding: 20px; box-shadow: var(--shadow-lg);">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 12px;">
+            <div>
+                <h3 style="margin: 0; color: var(--primary);">Certificate Layout Editor</h3>
+                <span style="font-size: 0.82rem; color: var(--text-muted);">Drag any field directly on the canvas. Edits auto-save locally with zero Drive API calls.</span>
+            </div>
+            <div style="display: flex; gap: 10px;">
+                <button type="button" id="modalSyncBtn" class="notice-detail-btn" style="background: #2e7d32; border-color: #2e7d32; cursor: pointer;">Save &amp; Sync to Drive</button>
+                <button type="button" id="closeCanvasEditorBtn" class="notice-detail-btn" style="background: #475569; border-color: #475569; cursor: pointer;">Done</button>
+            </div>
+        </div>
+
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 14px;">
+            <label style="font-size: 0.82rem; font-weight: 700;">Field:
+                <select id="activeFieldSelect" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); margin-left: 4px;">
+                    <option value="name">Student Name</option>
+                    <option value="roll">Roll Number</option>
+                    <option value="event_title">Event Title</option>
+                    <option value="cert_id">Certificate ID</option>
+                    <option value="issue_date">Issue Date</option>
+                    <option value="qr_code">QR Code</option>
+                </select>
+            </label>
+
+            <label style="font-size: 0.82rem; display: flex; align-items: center; gap: 4px; font-weight: 600;">
+                <input type="checkbox" id="fieldEnabled" checked> Visible
+            </label>
+
+            <label style="font-size: 0.82rem; font-weight: 600;">Font / Script:
+                <select id="fieldFont" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); margin-left: 4px;">
+                    <option value="sans">Sans-Serif (Latin)</option>
+                    <option value="serif">Serif (Classic)</option>
+                    <option value="mono">Monospace</option>
+                    <option value="devanagari">Devanagari (Hindi / हिंदी)</option>
+                </select>
+            </label>
+
+            <label style="font-size: 0.82rem; font-weight: 600;">Weight / Style:
+                <select id="fieldStyle" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); margin-left: 4px;">
+                    <option value="bold">Bold</option>
+                    <option value="normal">Regular</option>
+                    <option value="italic">Italic</option>
+                </select>
+            </label>
+
+            <label style="font-size: 0.82rem; font-weight: 600;">Case:
+                <select id="fieldCase" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); margin-left: 4px;">
+                    <option value="upper">UPPERCASE</option>
+                    <option value="title">Title Case</option>
+                    <option value="asis">As-Is</option>
+                </select>
+            </label>
+
+            <label style="font-size: 0.82rem; font-weight: 600;">Align:
+                <select id="fieldAlign" style="padding: 6px; border-radius: 6px; border: 1px solid var(--border); margin-left: 4px;">
+                    <option value="center">Center</option>
+                    <option value="left">Left</option>
+                    <option value="right">Right</option>
+                </select>
+            </label>
+
+            <label style="font-size: 0.82rem; font-weight: 600;">Size:
+                <input type="number" id="fieldSize" value="36" min="8" max="120" style="width: 60px; padding: 5px; border-radius: 6px; border: 1px solid var(--border); margin-left: 4px;">
+            </label>
+
+            <label style="font-size: 0.82rem; font-weight: 600; display: flex; align-items: center; gap: 4px;">Color:
+                <input type="color" id="fieldColor" value="#0a1f44">
+            </label>
+
+            <div style="display: flex; gap: 5px; align-items: center;">
+                <span style="font-size: 0.78rem; color: var(--text-muted);">Presets:</span>
+                <button type="button" class="color-preset" data-color="#0a1f44" style="width: 22px; height: 22px; border-radius: 50%; border: 2px solid #cbd5e1; background: #0a1f44; cursor: pointer;" title="Club Navy"></button>
+                <button type="button" class="color-preset" data-color="#b8860b" style="width: 22px; height: 22px; border-radius: 50%; border: 2px solid #cbd5e1; background: #b8860b; cursor: pointer;" title="Classic Gold"></button>
+                <button type="button" class="color-preset" data-color="#1d4ed8" style="width: 22px; height: 22px; border-radius: 50%; border: 2px solid #cbd5e1; background: #1d4ed8; cursor: pointer;" title="Royal Blue"></button>
+                <button type="button" class="color-preset" data-color="#991b1b" style="width: 22px; height: 22px; border-radius: 50%; border: 2px solid #cbd5e1; background: #991b1b; cursor: pointer;" title="Crimson"></button>
+                <button type="button" class="color-preset" data-color="#1f2937" style="width: 22px; height: 22px; border-radius: 50%; border: 2px solid #cbd5e1; background: #1f2937; cursor: pointer;" title="Charcoal"></button>
+                <button type="button" class="color-preset" data-color="#ffffff" style="width: 22px; height: 22px; border-radius: 50%; border: 2px solid #94a3b8; background: #ffffff; cursor: pointer;" title="White"></button>
+            </div>
+
+            <label style="font-size: 0.82rem; font-weight: 600;">Sample Text:
+                <input type="text" id="sampleTextInput" placeholder="Test name / हिंदी नाम" style="padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); width: 170px; margin-left: 4px;">
+            </label>
+        </div>
+
+        <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #e2e8f0; text-align: center;">
+            <canvas id="editorCanvas" width="1200" height="848" style="max-width: 100%; max-height: 70vh; width: auto; height: auto; display: inline-block; cursor: grab; touch-action: none; will-change: transform;"></canvas>
+        </div>
+        <p id="modalStatus" style="font-size: 0.82rem; color: var(--text-muted); margin-top: 8px; text-align: right;"></p>
+    </div>
+</div>
+
+<script>
+(function () {
+    const CSRF_TOKEN = {{ csrf_token | tojson }};
+    const SAVED_CONFIGS = {{ configs | tojson }};
+    const DEFAULT_LAYOUT = {{ default_layout | tojson }};
+
+    let layout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+    let previewImg = null;
+    let isDragging = false;
+    let editorRafId = null;
+
+    const previewCanvas = document.getElementById('previewCanvas');
+    const editorCanvas = document.getElementById('editorCanvas');
+    const modal = document.getElementById('canvasEditorModal');
+
+    // Offscreen background cache avoids re-scaling the full template image on every drag frame
+    const bgCacheCanvas = document.createElement('canvas');
+    let bgCacheValid = false;
+
+    const activeFieldEl = document.getElementById('activeFieldSelect');
+    const fieldEnabledEl = document.getElementById('fieldEnabled');
+    const fieldFontEl = document.getElementById('fieldFont');
+    const fieldStyleEl = document.getElementById('fieldStyle');
+    const fieldCaseEl = document.getElementById('fieldCase');
+    const fieldAlignEl = document.getElementById('fieldAlign');
+    const fieldSizeEl = document.getElementById('fieldSize');
+    const fieldColorEl = document.getElementById('fieldColor');
+    const sampleTextEl = document.getElementById('sampleTextInput');
+
+    const SAMPLE_TEXT = {
+        name: "AARAV SHARMA",
+        roll: "BT24CS028",
+        event_title: "SIH 2026",
+        cert_id: "CERT-2027-SIH2026-A1B2C3",
+        issue_date: "January 1, 2027"
+    };
+
+    function getDraftKey() {
+        return "cert_draft_" + (document.getElementById('sheetSelect').value || "default");
+    }
+
+    function saveDraftLocally() {
+        try {
+            localStorage.setItem(getDraftKey(), JSON.stringify({
+                event_title: document.getElementById('eventTitle').value,
+                role_label: document.getElementById('roleLabel').value,
+                issue_date: document.getElementById('issueDate').value,
+                eligibility_mode: document.getElementById('eligibilityMode').value,
+                template_file_id: document.getElementById('templateFileId').value,
+                template_mime: document.getElementById('templateMime').value,
+                layout: layout
+            }));
+            const msg = "Draft saved locally at " + new Date().toLocaleTimeString() + " (0 Drive requests)";
+            document.getElementById('draftStatus').textContent = msg;
+            document.getElementById('modalStatus').textContent = msg;
+        } catch (err) {}
+    }
+
+    function rebuildBackgroundCache(w, h) {
+        bgCacheCanvas.width = w;
+        bgCacheCanvas.height = h;
+        const bctx = bgCacheCanvas.getContext('2d');
+        bctx.clearRect(0, 0, w, h);
+        if (previewImg) {
+            bctx.drawImage(previewImg, 0, 0, w, h);
+        } else {
+            bctx.fillStyle = "#ffffff";
+            bctx.fillRect(0, 0, w, h);
+            bctx.strokeStyle = "#cbd5e1";
+            bctx.lineWidth = 4;
+            bctx.strokeRect(16, 16, w - 32, h - 32);
+            bctx.fillStyle = "#64748b";
+            bctx.font = "18px sans-serif";
+            bctx.textAlign = "center";
+            bctx.fillText("Select or upload a PNG / JPEG / PDF template", w / 2, h / 2);
+        }
+        bgCacheValid = true;
+    }
+
+    function syncFieldInputs() {
+        const key = activeFieldEl.value;
+        const cfg = layout[key] || { enabled: true, x: 50, y: 50, size: 24, color: "#0a1f44", font: "sans", style: "bold", align: "center", case: "asis" };
+        fieldEnabledEl.checked = !!cfg.enabled;
+        fieldFontEl.value = cfg.font || "sans";
+        fieldStyleEl.value = cfg.style || "bold";
+        fieldCaseEl.value = cfg.case || "asis";
+        fieldAlignEl.value = cfg.align || "center";
+        fieldSizeEl.value = cfg.size || 24;
+        fieldColorEl.value = cfg.color || "#0a1f44";
+        sampleTextEl.value = SAMPLE_TEXT[key] || "";
+    }
+
+    function formatDisplayText(text, caseMode) {
+        if (caseMode === 'upper') return text.toUpperCase();
+        if (caseMode === 'title') return text.replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+        return text;
+    }
+
+    function renderToCanvas(targetCanvas, useCache) {
+        const ctx = targetCanvas.getContext('2d');
+        if (useCache) {
+            if (!bgCacheValid || bgCacheCanvas.width !== targetCanvas.width || bgCacheCanvas.height !== targetCanvas.height) {
+                rebuildBackgroundCache(targetCanvas.width, targetCanvas.height);
+            }
+            ctx.drawImage(bgCacheCanvas, 0, 0);
+        } else {
+            ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+            if (previewImg) {
+                ctx.drawImage(previewImg, 0, 0, targetCanvas.width, targetCanvas.height);
+            } else {
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+                ctx.strokeStyle = "#cbd5e1";
+                ctx.lineWidth = 4;
+                ctx.strokeRect(16, 16, targetCanvas.width - 32, targetCanvas.height - 32);
+            }
+        }
+
+        const scale = targetCanvas.width / 1000.0;
+        Object.keys(layout).forEach(function (key) {
+            const cfg = layout[key];
+            if (!cfg || !cfg.enabled) return;
+            const px = (cfg.x / 100.0) * targetCanvas.width;
+            const py = (cfg.y / 100.0) * targetCanvas.height;
+            const isSelected = (key === activeFieldEl.value);
+
+            if (key === 'qr_code') {
+                const sz = (cfg.size / 100.0) * targetCanvas.width;
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+                ctx.strokeStyle = isSelected ? "#d32f2f" : (cfg.color || "#0a1f44");
+                ctx.lineWidth = 2;
+                ctx.strokeRect(px - sz / 2, py - sz / 2, sz, sz);
+                ctx.fillStyle = cfg.color || "#0a1f44";
+                ctx.font = "bold 14px sans-serif";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("QR", px, py);
+                return;
+            }
+
+            const fontSize = Math.max(10, Math.round((cfg.size || 24) * scale));
+            const cssFamily = cfg.font === 'serif' ? 'Georgia, serif' : cfg.font === 'mono' ? 'monospace' : cfg.font === 'devanagari' ? '"Noto Sans Devanagari", sans-serif' : '"Noto Sans", sans-serif';
+            const cssStyle = cfg.style === 'italic' ? 'italic ' : cfg.style === 'bold' ? 'bold ' : '';
+            ctx.font = cssStyle + fontSize + "px " + cssFamily;
+            ctx.fillStyle = cfg.color || "#0a1f44";
+            ctx.textAlign = cfg.align || "center";
+            ctx.textBaseline = "middle";
+            const txt = formatDisplayText(SAMPLE_TEXT[key] || key, cfg.case || "asis");
+            ctx.fillText(txt, px, py);
+
+            if (isSelected) {
+                ctx.strokeStyle = "#d32f2f";
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(px, py, 6, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+        });
+    }
+
+    function scheduleEditorRender() {
+        if (editorRafId !== null) return;
+        editorRafId = requestAnimationFrame(function () {
+            editorRafId = null;
+            renderToCanvas(editorCanvas, true);
+        });
+    }
+
+    function updateActiveFieldFromInputs() {
+        const key = activeFieldEl.value;
+        layout[key] = layout[key] || {};
+        layout[key].enabled = fieldEnabledEl.checked;
+        layout[key].font = fieldFontEl.value;
+        layout[key].style = fieldStyleEl.value;
+        layout[key].case = fieldCaseEl.value;
+        layout[key].align = fieldAlignEl.value;
+        layout[key].size = Number(fieldSizeEl.value) || 24;
+        layout[key].color = fieldColorEl.value || "#0a1f44";
+        if (sampleTextEl.value.trim()) {
+            SAMPLE_TEXT[key] = sampleTextEl.value.trim();
+        }
+        saveDraftLocally();
+        if (modal.style.display === 'block') {
+            scheduleEditorRender();
+        } else {
+            renderToCanvas(previewCanvas, false);
+        }
+    }
+
+    function moveActiveFieldToPointer(clientX, clientY) {
+        const rect = editorCanvas.getBoundingClientRect();
+        const xPct = Math.max(0, Math.min(100, Math.round(((clientX - rect.left) / rect.width) * 1000) / 10));
+        const yPct = Math.max(0, Math.min(100, Math.round(((clientY - rect.top) / rect.height) * 1000) / 10));
+        const key = activeFieldEl.value;
+        layout[key] = layout[key] || {};
+        layout[key].x = xPct;
+        layout[key].y = yPct;
+        scheduleEditorRender();
+    }
+
+    function pickNearestField(clientX, clientY) {
+        const rect = editorCanvas.getBoundingClientRect();
+        const xPct = ((clientX - rect.left) / rect.width) * 100.0;
+        const yPct = ((clientY - rect.top) / rect.height) * 100.0;
+        let bestKey = null;
+        let bestDist = 7.0;
+        Object.keys(layout).forEach(function (k) {
+            const cfg = layout[k];
+            if (!cfg || !cfg.enabled) return;
+            const d = Math.hypot((cfg.x || 50) - xPct, (cfg.y || 50) - yPct);
+            if (d < bestDist) {
+                bestDist = d;
+                bestKey = k;
+            }
+        });
+        if (bestKey && bestKey !== activeFieldEl.value) {
+            activeFieldEl.value = bestKey;
+            syncFieldInputs();
+        }
+    }
+
+    editorCanvas.addEventListener('pointerdown', function (e) {
+        isDragging = true;
+        editorCanvas.style.cursor = 'grabbing';
+        if (editorCanvas.setPointerCapture) {
+            editorCanvas.setPointerCapture(e.pointerId);
+        }
+        pickNearestField(e.clientX, e.clientY);
+        moveActiveFieldToPointer(e.clientX, e.clientY);
+    });
+
+    editorCanvas.addEventListener('pointermove', function (e) {
+        if (!isDragging) return;
+        moveActiveFieldToPointer(e.clientX, e.clientY);
+    });
+
+    function endDrag() {
+        if (!isDragging) return;
+        isDragging = false;
+        editorCanvas.style.cursor = 'grab';
+        updateActiveFieldFromInputs();
+    }
+
+    editorCanvas.addEventListener('pointerup', endDrag);
+    editorCanvas.addEventListener('pointercancel', endDrag);
+
+    function openCanvasEditor() {
+        modal.style.display = 'block';
+        document.body.style.overflow = 'hidden';
+        syncFieldInputs();
+        scheduleEditorRender();
+    }
+
+    function closeCanvasEditor() {
+        modal.style.display = 'none';
+        document.body.style.overflow = '';
+        renderToCanvas(previewCanvas, false);
+    }
+
+    document.getElementById('openCanvasEditorBtn').addEventListener('click', openCanvasEditor);
+    previewCanvas.addEventListener('click', openCanvasEditor);
+    document.getElementById('closeCanvasEditorBtn').addEventListener('click', closeCanvasEditor);
+
+    activeFieldEl.addEventListener('change', function () { syncFieldInputs(); scheduleEditorRender(); });
+    [fieldEnabledEl, fieldFontEl, fieldStyleEl, fieldCaseEl, fieldAlignEl, fieldSizeEl, fieldColorEl, sampleTextEl].forEach(function (el) {
+        el.addEventListener('input', updateActiveFieldFromInputs);
+    });
+
+    document.querySelectorAll('.color-preset').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            fieldColorEl.value = btn.dataset.color;
+            updateActiveFieldFromInputs();
+        });
+    });
+
+    function loadPreviewFromUrl(url, mime) {
+        if (mime === 'application/pdf') {
+            previewImg = null;
+            bgCacheValid = false;
+            renderToCanvas(previewCanvas, false);
+            return;
+        }
+        const img = new Image();
+        img.onload = function () {
+            previewCanvas.width = 800;
+            previewCanvas.height = Math.round(800 * (img.height / img.width)) || 565;
+            editorCanvas.width = 1200;
+            editorCanvas.height = Math.round(1200 * (img.height / img.width)) || 848;
+            previewImg = img;
+            bgCacheValid = false;
+            renderToCanvas(previewCanvas, false);
+            if (modal.style.display === 'block') {
+                scheduleEditorRender();
+            }
+        };
+        img.src = url;
+    }
+
+    document.getElementById('templateFile').addEventListener('change', function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.type && file.type.startsWith('image/')) {
+            loadPreviewFromUrl(URL.createObjectURL(file), file.type);
+        } else {
+            previewImg = null;
+            bgCacheValid = false;
+            renderToCanvas(previewCanvas, false);
+        }
+    });
+
+    document.getElementById('existingTemplateSelect').addEventListener('change', function (e) {
+        const opt = e.target.selectedOptions[0];
+        if (!opt || !opt.value) return;
+        const fid = opt.value;
+        const mime = opt.dataset.mime || 'image/png';
+        document.getElementById('templateFileId').value = fid;
+        document.getElementById('templateMime').value = mime;
+        document.getElementById('uploadStatus').textContent = "Loaded compressed preview: " + opt.textContent;
+        loadPreviewFromUrl('/admin/api/template/' + encodeURIComponent(fid) + '?preview=1', mime);
+        saveDraftLocally();
+    });
+
+    function syncMailSheetFromConfig(sheetId) {
+        const mailSel = document.getElementById('mailSheetSelect');
+        if (mailSel && sheetId) {
+            mailSel.value = sheetId;
+            mailSel.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    }
+
+    document.getElementById('sheetSelect').addEventListener('change', function (e) {
+        const opt = e.target.selectedOptions[0];
+        if (opt && opt.dataset.name && !document.getElementById('eventTitle').value) {
+            document.getElementById('eventTitle').value = opt.dataset.name;
+        }
+        syncMailSheetFromConfig(e.target.value);
+    });
+
+    document.getElementById('savedConfigSelect').addEventListener('change', function (e) {
+        const slug = e.target.value;
+        if (!slug || !SAVED_CONFIGS[slug]) return;
+        const cfg = SAVED_CONFIGS[slug];
+        document.getElementById('sheetSelect').value = cfg.sheet_id || '';
+        document.getElementById('sheetSelect').dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('eventTitle').value = cfg.event_title || '';
+        document.getElementById('roleLabel').value = cfg.role_label || 'Certificate of Participation';
+        document.getElementById('issueDate').value = cfg.issue_date || '';
+        document.getElementById('eligibilityMode').value = cfg.eligibility_mode || 'participated_only';
+        document.getElementById('certEnabled').checked = (cfg.enabled === '1');
+        document.getElementById('templateFileId').value = cfg.template_file_id || '';
+        document.getElementById('templateMime').value = cfg.template_mime || '';
+        layout = Object.assign(JSON.parse(JSON.stringify(DEFAULT_LAYOUT)), cfg.layout || {});
+        syncFieldInputs();
+        syncMailSheetFromConfig(cfg.sheet_id || '');
+        if (cfg.template_file_id) {
+            loadPreviewFromUrl('/admin/api/template/' + encodeURIComponent(cfg.template_file_id) + '?preview=1', cfg.template_mime);
+        } else {
+            renderToCanvas(previewCanvas, false);
+        }
+    });
+
+    document.getElementById('uploadBtn').addEventListener('click', async function () {
+        const fileInput = document.getElementById('templateFile');
+        const statusEl = document.getElementById('uploadStatus');
+        if (!fileInput.files.length) {
+            statusEl.textContent = "Please select a PNG, JPEG, or PDF file first.";
+            return;
+        }
+        const formData = new FormData();
+        formData.append('template', fileInput.files[0]);
+        statusEl.textContent = "Optimizing and saving template...";
+        try {
+            const res = await fetch('/admin/api/upload-template', {
+                method: 'POST',
+                headers: { 'X-CSRF-Token': CSRF_TOKEN },
+                body: formData
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                statusEl.textContent = "Upload failed: " + (data.error || res.status);
+                return;
+            }
+            document.getElementById('templateFileId').value = data.file_id;
+            document.getElementById('templateMime').value = data.mime_type;
+            statusEl.textContent = "Template ready (" + data.file_id + ")";
+            saveDraftLocally();
+        } catch (err) {
+            statusEl.textContent = "Upload error: " + err.message;
+        }
+    });
+
+    async function syncConfigToDrive() {
+        const sheetSel = document.getElementById('sheetSelect');
+        const saveStatus = document.getElementById('saveStatus');
+        const modalStatus = document.getElementById('modalStatus');
+        const selectedOpt = sheetSel.selectedOptions[0];
+        const payload = {
+            event_slug: document.getElementById('savedConfigSelect').value,
+            event_title: document.getElementById('eventTitle').value.trim(),
+            sheet_id: sheetSel.value,
+            sheet_name: selectedOpt ? (selectedOpt.dataset.name || '') : '',
+            template_file_id: document.getElementById('templateFileId').value,
+            template_mime: document.getElementById('templateMime').value,
+            eligibility_mode: document.getElementById('eligibilityMode').value,
+            enabled: document.getElementById('certEnabled').checked ? '1' : '0',
+            role_label: document.getElementById('roleLabel').value.trim(),
+            issue_date: document.getElementById('issueDate').value.trim(),
+            layout: layout
+        };
+        saveStatus.textContent = "Syncing configuration to Google Drive...";
+        modalStatus.textContent = "Syncing to Google Drive...";
+        try {
+            const res = await fetch('/admin/api/save-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF_TOKEN },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                saveStatus.style.color = "#c62828";
+                saveStatus.textContent = "Error: " + (data.error || res.status);
+                modalStatus.textContent = "Error: " + (data.error || res.status);
+                return;
+            }
+            localStorage.removeItem(getDraftKey());
+            const urlMsg = "Synced! Student link: " + window.location.origin + "/certificate?event=" + encodeURIComponent(data.event_slug);
+            saveStatus.style.color = "#2e7d32";
+            saveStatus.textContent = urlMsg;
+            modalStatus.textContent = urlMsg;
+        } catch (err) {
+            saveStatus.style.color = "#c62828";
+            saveStatus.textContent = "Save failed: " + err.message;
+        }
+    }
+
+    document.getElementById('saveConfigBtn').addEventListener('click', syncConfigToDrive);
+    document.getElementById('modalSyncBtn').addEventListener('click', syncConfigToDrive);
+
+    function clearStaleMailRecipients() {
+        document.getElementById('mailActions').style.display = "none";
+        document.getElementById('bccListBox').value = "";
+        document.getElementById('emailStatus').textContent = "";
+    }
+
+    document.getElementById('mailSheetSelect').addEventListener('change', clearStaleMailRecipients);
+    document.getElementById('mailFilter').addEventListener('change', clearStaleMailRecipients);
+
+    document.getElementById('fetchEmailsBtn').addEventListener('click', async function () {
+        const mailSheetSel = document.getElementById('mailSheetSelect');
+        const sheetId = mailSheetSel.value;
+        const onlyPart = document.getElementById('mailFilter').value;
+        const statusEl = document.getElementById('emailStatus');
+        if (!sheetId) {
+            statusEl.textContent = "Select a Target Participant Sheet in Section 4 first.";
+            return;
+        }
+        statusEl.textContent = "Loading recipients from selected Google Sheet...";
+        try {
+            const res = await fetch('/admin/api/participants?sheet_id=' + encodeURIComponent(sheetId) + '&only_participated=' + encodeURIComponent(onlyPart));
+            const data = await res.json();
+            if (!res.ok) {
+                statusEl.textContent = "Error: " + (data.error || res.status);
+                return;
+            }
+            const verifiedName = data.sheet_title || (mailSheetSel.selectedOptions[0] ? mailSheetSel.selectedOptions[0].textContent : 'Selected Sheet');
+            statusEl.textContent = "Loaded " + data.email_count + " unique email(s) from \"" + verifiedName + "\".";
+            const bccStr = data.emails.join(',');
+            const title = document.getElementById('eventTitle').value.trim() || verifiedName;
+            const slug = document.getElementById('savedConfigSelect').value || title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            const certLink = window.location.origin + "/certificate?event=" + encodeURIComponent(slug);
+            const subject = encodeURIComponent("Certificate Available: " + title + " | Coding & AI Club, NIT Mizoram");
+            const body = encodeURIComponent(
+                "Dear Participant,\n\n" +
+                "Thank you for participating in " + title + "!\n\n" +
+                "You can download your official certificate using your Roll Number here:\n" +
+                certLink + "\n\n" +
+                "Best regards,\nCoding & AI Club, NIT Mizoram"
+            );
+            document.getElementById('mailtoLink').href = "mailto:?bcc=" + encodeURIComponent(bccStr) + "&subject=" + subject + "&body=" + body;
+            document.getElementById('bccListBox').value = bccStr;
+            document.getElementById('mailActions').style.display = "block";
+        } catch (err) {
+            statusEl.textContent = "Error loading emails: " + err.message;
+        }
+    });
+
+    syncFieldInputs();
+    renderToCanvas(previewCanvas, false);
+})();
+</script>
+{% endblock %}
