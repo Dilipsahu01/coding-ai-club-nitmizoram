@@ -285,7 +285,8 @@
                 var wrapper = document.createElement('div');
                 wrapper.className = 'club-select';
                 var parentStyle = sel.getAttribute('style') || '';
-                if (parentStyle.indexOf('width: 100%') === -1 && !sel.closest('.contact-form')) {
+                var isFullWidth = sel.classList.contains('form-control') || sel.closest('.contact-form') || parentStyle.indexOf('width: 100%') !== -1;
+                if (!isFullWidth) {
                     wrapper.classList.add('club-select--inline');
                 }
 
