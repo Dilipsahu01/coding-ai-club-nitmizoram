@@ -163,7 +163,6 @@ def events():
 def teams():
     return render_template('teams.html', 
                            mentors=data.TEAM_DATA.get('mentors', []), 
-                           founding=data.TEAM_DATA.get('founding', []),
                            core=data.TEAM_DATA.get('core', []),
                            coordinators=data.TEAM_DATA.get('coordinators', []),
                            achievements=data.ACHIEVEMENTS_DATA)

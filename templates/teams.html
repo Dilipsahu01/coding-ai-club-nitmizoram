@@ -47,21 +47,6 @@
             </div>
             {% endfor %}
         </div>
-        <hr>
-        <h2>Founding Members</h2>
-        <p>The visionaries who started it all. Currently shaping the future at IIT Madras.</p>
-        <div class="team-container">
-            {% for person in founding %}
-            <div class="team-card">
-                <img src="{% if person.image.startswith('http') %}{{ person.image }}{% else %}/static/{{ person.image }}{% endif %}" 
-                     alt="{{ person.name }}"
-                     onerror="this.onerror=null; this.src='https://ui-avatars.com/api/?name={{ person.name | urlencode }}&background=random&color=fff&size=200'">
-                <span class="role-badge">{{ person.badge }}</span>
-                <h3>{{ person.name }}</h3>
-                <p>{{ person.role }}</p>
-            </div>
-            {% endfor %}
-        </div>
 
         {% if achievements %}
         <hr>
