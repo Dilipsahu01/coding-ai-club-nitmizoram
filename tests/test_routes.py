@@ -234,5 +234,99 @@ class TestWebRoutes(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertIn(b"404", response.data)
 
+    def test_admin_auth_and_csrf_protection(self):
+        import os, re
+        from werkzeug.security import generate_password_hash
+
+        # Unauthenticated /admin redirects to /admin/login
+        res = self.client.get('/admin')
+        self.assertEqual(res.status_code, 302)
+        self.assertIn('/admin/login', res.location)
+
+        # Unauthenticated API returns 401
+        api_res = self.client.get('/admin/api/participants?sheet_id=1234567890abcdef')
+        self.assertEqual(api_res.status_code, 401)
+
+        # Missing CSRF token on login POST -> 403
+        bad_csrf = self.client.post('/admin/login', data={'username': 'admin', 'password': 'wrong'})
+        self.assertEqual(bad_csrf.status_code, 403)
+
+        # Valid login with hashed password
+        os.environ['ADMIN_USERNAME'] = 'clubadmin'
+        os.environ['ADMIN_PASSWORD_HASH'] = generate_password_hash('StrongClubPass!2027')
+        try:
+            login_page = self.client.get('/admin/login')
+            self.assertEqual(login_page.status_code, 200)
+            m = re.search(r'name="csrf_token"\s+value="([^"]+)"', login_page.data.decode())
+            self.assertIsNotNone(m)
+            csrf = m.group(1)
+
+            wrong_pw = self.client.post('/admin/login', data={
+                'csrf_token': csrf, 'username': 'clubadmin', 'password': 'bad'
+            })
+            self.assertEqual(wrong_pw.status_code, 401)
+
+            with patch('google_sheets.list_event_sheets', return_value=[]), \
+                 patch('google_sheets.get_certificate_configs', return_value={}):
+                ok_login = self.client.post('/admin/login', data={
+                    'csrf_token': csrf, 'username': 'clubadmin', 'password': 'StrongClubPass!2027'
+                }, follow_redirects=True)
+                self.assertEqual(ok_login.status_code, 200)
+                self.assertIn(b"Admin Certificate Studio", ok_login.data)
+        finally:
+            os.environ.pop('ADMIN_USERNAME', None)
+            os.environ.pop('ADMIN_PASSWORD_HASH', None)
+
+    @patch('google_sheets.download_certificate_template')
+    @patch('google_sheets.record_or_get_issued_certificate')
+    @patch('google_sheets.get_event_participants')
+    @patch('google_sheets.get_certificate_configs')
+    def test_certificate_claim_eligibility_and_pdf(self, mock_configs, mock_parts, mock_record, mock_tpl):
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new('RGB', (800, 565), color='white').save(buf, format='PNG')
+        mock_tpl.return_value = (buf.getvalue(), 'image/png')
+
+        mock_configs.return_value = {
+            'innovaite-2026': {
+                'event_slug': 'innovaite-2026',
+                'event_title': 'Innovaite 2026',
+                'sheet_id': 'sheet1234567890',
+                'template_file_id': 'tpl1234567890',
+                'template_mime': 'image/png',
+                'eligibility_mode': 'participated_only',
+                'enabled': '1',
+                'issue_date': 'January 1, 2027',
+                'role_label': 'Certificate of Participation',
+                'layout': {},
+            }
+        }
+        mock_parts.return_value = [
+            {'name': 'REGISTERED ONLY', 'roll': 'BT24CS001', 'email': 'a@nitmz.ac.in', 'participated': '0'},
+            {'name': 'ACTUAL PARTICIPANT', 'roll': 'BT24CS028', 'email': 'b@nitmz.ac.in', 'participated': '1'},
+        ]
+        mock_record.return_value = {
+            'cert_id': 'CERT-2027-INNOVA-123456',
+            'student_name': 'ACTUAL PARTICIPANT',
+            'roll': 'BT24CS028',
+            'event_title': 'Innovaite 2026',
+            'role': 'Certificate of Participation',
+            'issue_date': 'January 1, 2027',
+            'status': 'Official & Verified',
+        }
+
+        # Registered but Participated == 0 -> blocked
+        denied = self.client.post('/certificate', data={'event_slug': 'innovaite-2026', 'roll': 'BT24CS001'})
+        self.assertEqual(denied.status_code, 200)
+        self.assertIn(b"NOT ELIGIBLE", denied.data)
+
+        # Participated == 1 -> generates PDF
+        allowed = self.client.post('/certificate', data={'event_slug': 'innovaite-2026', 'roll': 'BT24CS028'})
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.mimetype, 'application/pdf')
+        self.assertTrue(allowed.data.startswith(b'%PDF'))
+
 if __name__ == '__main__':
     unittest.main()

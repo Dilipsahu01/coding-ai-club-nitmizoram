@@ -1,0 +1,50 @@
+<!-- Copyright (c) 2026 Coding & AI Club, NIT Mizoram. All Rights Reserved. -->
+{% extends "base.html" %}
+{% block title %}Download Certificate – {{ global_data.club_name }}{% endblock %}
+{% block meta_description %}Claim and download your official event participation certificate from the Coding & AI Club, NIT Mizoram.{% endblock %}
+
+{% block content %}
+<section class="section">
+    <div class="back-link-box" style="margin-bottom: 20px; text-align: left;">
+        <a href="/portal" class="back-link">
+            <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7"/></svg>
+            Back to Student Portal
+        </a>
+    </div>
+    <h2>Download Event Certificate</h2>
+    <p>Select your event and enter your Roll Number to verify participation and download your official PDF certificate.</p>
+
+    {% if error %}
+    <div class="verify-card" style="border-top-color: #c62828; max-width: 560px; margin: 0 auto 24px auto;">
+        <span class="seal-badge" style="background: rgba(198, 40, 40, 0.1); color: #c62828; border-color: #c62828;">NOT ELIGIBLE</span>
+        <p style="color: #c62828; margin: 12px 0 0 0; font-weight: 600;">{{ error }}</p>
+    </div>
+    {% endif %}
+
+    {% if configs %}
+    <form class="contact-form" method="POST" action="/certificate" style="max-width: 560px;">
+        <label for="event_slug">Select Event</label>
+        <select id="event_slug" name="event_slug" required>
+            <option value="">-- Choose an Event --</option>
+            {% for slug, cfg in configs.items() %}
+            {% if selected_slug == slug %}
+            <option value="{{ slug }}" selected>{{ cfg.event_title }}</option>
+            {% else %}
+            <option value="{{ slug }}">{{ cfg.event_title }}</option>
+            {% endif %}
+            {% endfor %}
+        </select>
+
+        <label for="roll">Enrollment Roll Number</label>
+        <input type="text" id="roll" name="roll" value="{{ roll if roll else '' }}"
+               placeholder="e.g. BT24CS028" required autocomplete="off" style="text-transform: uppercase;">
+
+        <button type="submit">Verify &amp; Download Certificate (PDF)</button>
+    </form>
+    {% else %}
+    <div class="verify-card" style="max-width: 560px; margin: 20px auto;">
+        <p style="color: var(--text-muted); margin: 0;">No event certificates are currently open for download. Please check back later or contact <a href="mailto:{{ global_data.social.email }}" style="color: var(--secondary); font-weight: 600;">{{ global_data.social.email }}</a>.</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

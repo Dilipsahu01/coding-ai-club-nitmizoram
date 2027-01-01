@@ -165,7 +165,8 @@ def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, 
                         sheet.append_row([
                             "Timestamp", "IP Address", "Full Name", "Roll Number", 
                             "Email Address", "Phone Number", "Branch/Department", 
-                            "Degree Programme", "Academic Year", "Skills & Motivation"
+                            "Degree Programme", "Academic Year", "Skills & Motivation",
+                            "Participated"
                         ])
                 except Exception:
                     pass
@@ -174,7 +175,7 @@ def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, 
             # Append data row (Fastest operation)
             timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
             sheet.append_row([
-                timestamp, sanitize_for_sheet(ip_address), name, roll, email, phone, branch, degree, year, skills
+                timestamp, sanitize_for_sheet(ip_address), name, roll, email, phone, branch, degree, year, skills, "0"
             ])
             
             return {"status": "success", "isNew": is_new, "spreadsheetId": spreadsheet_id}
@@ -302,7 +303,7 @@ def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l
                         sheet.append_row([
                             "Timestamp", "IP Address", "Team Name", "Track/Domain", "Leader Name", "Leader Roll", "Leader Email", "Leader Phone", 
                             "Member 2 Name", "Member 2 Roll", "Member 2 Email", "Member 3 Name", "Member 3 Roll", "Member 3 Email", 
-                            "Member 4 Name", "Member 4 Roll", "Member 4 Email"
+                            "Member 4 Name", "Member 4 Roll", "Member 4 Email", "Participated"
                         ], value_input_option="USER_ENTERED")
                 except Exception: pass
                 _headers_initialized.add(spreadsheet_id)
@@ -314,7 +315,8 @@ def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l
                 sanitize_for_sheet(l_name), sanitize_for_sheet(l_roll), sanitize_for_sheet(l_email), sanitize_for_sheet(l_phone),
                 sanitize_for_sheet(m2_name), sanitize_for_sheet(m2_roll), sanitize_for_sheet(m2_email),
                 sanitize_for_sheet(m3_name), sanitize_for_sheet(m3_roll), sanitize_for_sheet(m3_email),
-                sanitize_for_sheet(m4_name), sanitize_for_sheet(m4_roll), sanitize_for_sheet(m4_email)
+                sanitize_for_sheet(m4_name), sanitize_for_sheet(m4_roll), sanitize_for_sheet(m4_email),
+                "0"
             ], value_input_option="USER_ENTERED")
             
             return {"status": "success", "isNew": is_new, "spreadsheetId": spreadsheet_id}
@@ -393,6 +395,7 @@ def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_addre
             headers = ["Timestamp", "IP Address"]
             for field in form_data['fields']:
                 headers.append(field.replace('-comp', ''))
+            headers.append("Participated")
             
             # Check Duplicates
             dup_field = form_data.get('duplicate_check_field')
@@ -418,6 +421,7 @@ def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_addre
                 base_name = field.replace('-comp', '')
                 val = submission.get(base_name, '')
                 row_data.append(sanitize_for_sheet(val))
+            row_data.append("0")
                 
             sheet.append_row(row_data, value_input_option="USER_ENTERED")
             
@@ -541,6 +545,12 @@ def mark_attendance(roll_number, attendance_config):
         
         # Mark attendance as TRUE
         sheet.update_cell(target_row, date_col_idx, "TRUE")
+
+        # Also mark Participated = 1 if a Participated column exists
+        for i, h in enumerate(headers):
+            if h.strip().lower() == "participated":
+                sheet.update_cell(target_row, i + 1, "1")
+                break
         
         return {"status": "success", "name": student_name or roll_number}
         
@@ -563,3 +573,336 @@ def background_attendance_worker(roll_number, attendance_config):
                 return res
 
 
+
+
+# ==============================================================================
+# ADMIN CERTIFICATE MANAGEMENT, DRIVE TEMPLATES & LIVE VERIFICATION
+# ==============================================================================
+
+_SYSTEM_SHEETS = {"Certificate_Configs", "Issued_Certificates"}
+_template_cache = {}  # Maps file_id -> (bytes, mime_type)
+
+
+def _get_or_create_system_sheet(sheet_name, headers):
+    """Finds or creates an internal system spreadsheet in GOOGLE_DRIVE_FOLDER_ID."""
+    folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
+    if not folder_id:
+        raise RuntimeError("GOOGLE_DRIVE_FOLDER_ID is not configured.")
+
+    gspread_client, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+
+    with sheets_api_lock:
+        spreadsheet_id = _spreadsheet_cache.get(sheet_name)
+
+    if not spreadsheet_id:
+        query = (
+            f"name = '{sheet_name}' and '{folder_id}' in parents "
+            "and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+        )
+        results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
+        files = results.get('files', [])
+        if files:
+            spreadsheet_id = files[0]['id']
+        else:
+            try:
+                ss = gspread_client.create(sheet_name)
+                spreadsheet_id = ss.id
+            except Exception as create_err:
+                raise RuntimeError(
+                    f"Please create a blank Google Sheet named '{sheet_name}' inside your shared Google Drive folder ({create_err})."
+                )
+            file_meta = drive_service.files().get(fileId=spreadsheet_id, fields='parents').execute()
+            prev_parents = ",".join(file_meta.get('parents', []))
+            drive_service.files().update(
+                fileId=spreadsheet_id, addParents=folder_id, removeParents=prev_parents, fields='id, parents'
+            ).execute()
+            try:
+                drive_service.permissions().create(
+                    fileId=spreadsheet_id,
+                    body={'type': 'user', 'role': 'writer', 'emailAddress': 'coding.club@nitmz.ac.in'},
+                    fields='id'
+                ).execute()
+            except Exception:
+                pass
+        _spreadsheet_cache[sheet_name] = spreadsheet_id
+
+    ss = gspread_client.open_by_key(spreadsheet_id)
+    sheet = ss.sheet1
+    if spreadsheet_id not in _headers_initialized:
+        if not sheet.row_values(1):
+            sheet.append_row(headers, value_input_option="USER_ENTERED")
+        _headers_initialized.add(spreadsheet_id)
+    return sheet
+
+
+def list_event_sheets():
+    """Lists all event registration spreadsheets in GOOGLE_DRIVE_FOLDER_ID."""
+    folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
+    if not folder_id:
+        return []
+    _, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    query = (
+        f"'{folder_id}' in parents "
+        "and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+    )
+    results = drive_service.files().list(
+        q=query, spaces='drive', fields='files(id, name)', orderBy='name'
+    ).execute()
+    return [f for f in results.get('files', []) if f.get('name') not in _SYSTEM_SHEETS]
+
+
+def _extract_row_participants(headers, row):
+    """Extracts one or more participant dicts from a registration row (single or team)."""
+    lower_headers = [h.strip().lower() for h in headers]
+
+    participated_val = "0"
+    for idx, h in enumerate(lower_headers):
+        if h == "participated":
+            raw = row[idx].strip() if idx < len(row) else ""
+            participated_val = "1" if raw in ("1", "true", "TRUE", "yes", "YES") else "0"
+            break
+
+    # Team sheet detection (Leader + Member 2..4)
+    if "leader roll" in lower_headers:
+        participants = []
+        prefixes = ["leader", "member 2", "member 3", "member 4"]
+        for pref in prefixes:
+            name_idx = next((i for i, h in enumerate(lower_headers) if h == f"{pref} name"), None)
+            roll_idx = next((i for i, h in enumerate(lower_headers) if h == f"{pref} roll"), None)
+            email_idx = next((i for i, h in enumerate(lower_headers) if h == f"{pref} email"), None)
+            roll_val = row[roll_idx].strip().upper() if roll_idx is not None and roll_idx < len(row) else ""
+            if roll_val:
+                participants.append({
+                    "name": row[name_idx].strip() if name_idx is not None and name_idx < len(row) else roll_val,
+                    "roll": roll_val,
+                    "email": row[email_idx].strip().lower() if email_idx is not None and email_idx < len(row) else "",
+                    "participated": participated_val,
+                })
+        return participants
+
+    # Single / dynamic form sheet detection
+    name_idx = next((i for i, h in enumerate(lower_headers) if "name" in h and "team" not in h), None)
+    roll_idx = next((i for i, h in enumerate(lower_headers) if "roll" in h), None)
+    email_idx = next((i for i, h in enumerate(lower_headers) if "email" in h), None)
+
+    roll_val = row[roll_idx].strip().upper() if roll_idx is not None and roll_idx < len(row) else ""
+    name_val = row[name_idx].strip() if name_idx is not None and name_idx < len(row) else ""
+    email_val = row[email_idx].strip().lower() if email_idx is not None and email_idx < len(row) else ""
+    if not roll_val and not email_val:
+        return []
+    return [{
+        "name": name_val or roll_val,
+        "roll": roll_val,
+        "email": email_val,
+        "participated": participated_val,
+    }]
+
+
+def get_event_participants(sheet_id, only_participated=False):
+    """Fetches participants from an event spreadsheet, optionally filtering Participated == 1."""
+    gspread_client, _ = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    ss = gspread_client.open_by_key(sheet_id)
+    all_data = ss.sheet1.get_all_values()
+    if len(all_data) < 2:
+        return []
+    headers = all_data[0]
+    participants = []
+    for row in all_data[1:]:
+        for p in _extract_row_participants(headers, row):
+            if only_participated and p["participated"] != "1":
+                continue
+            participants.append(p)
+    return participants
+
+
+def upload_certificate_template(filename, file_bytes, mime_type):
+    """Uploads a PNG, JPEG, or PDF certificate template to Google Drive."""
+    import io
+    from googleapiclient.http import MediaIoBaseUpload
+
+    folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
+    if not folder_id:
+        raise RuntimeError("GOOGLE_DRIVE_FOLDER_ID is not configured.")
+
+    _, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    media = MediaIoBaseUpload(io.BytesIO(file_bytes), mimetype=mime_type, resumable=False)
+    metadata = {"name": f"CERT_TEMPLATE_{filename}", "parents": [folder_id]}
+    created = drive_service.files().create(body=metadata, media_body=media, fields="id, mimeType").execute()
+    file_id = created["id"]
+    _template_cache[file_id] = (file_bytes, mime_type)
+    return file_id
+
+
+def download_certificate_template(file_id):
+    """Downloads a certificate template from Google Drive (cached in memory)."""
+    if file_id in _template_cache:
+        return _template_cache[file_id]
+
+    import io
+    from googleapiclient.http import MediaIoBaseDownload
+
+    _, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    meta = drive_service.files().get(fileId=file_id, fields="mimeType").execute()
+    mime_type = meta.get("mimeType", "application/octet-stream")
+    request_dl = drive_service.files().get_media(fileId=file_id)
+    buf = io.BytesIO()
+    downloader = MediaIoBaseDownload(buf, request_dl)
+    done = False
+    while not done:
+        _, done = downloader.next_chunk()
+    data_bytes = buf.getvalue()
+    _template_cache[file_id] = (data_bytes, mime_type)
+    return data_bytes, mime_type
+
+
+_CONFIG_HEADERS = [
+    "event_slug", "event_title", "sheet_id", "sheet_name",
+    "template_file_id", "template_mime", "eligibility_mode",
+    "enabled", "issue_date", "role_label", "layout_json", "updated_at"
+]
+
+
+def get_certificate_configs():
+    """Returns all saved certificate configurations keyed by event_slug."""
+    import json
+    sheet = _get_or_create_system_sheet("Certificate_Configs", _CONFIG_HEADERS)
+    rows = sheet.get_all_values()
+    configs = {}
+    if len(rows) < 2:
+        return configs
+    headers = rows[0]
+    for row in rows[1:]:
+        if not row or not row[0].strip():
+            continue
+        item = {headers[i]: (row[i] if i < len(row) else "") for i in range(len(headers))}
+        try:
+            item["layout"] = json.loads(item.get("layout_json") or "{}")
+        except Exception:
+            item["layout"] = {}
+        configs[item["event_slug"]] = item
+    return configs
+
+
+def save_certificate_config(config):
+    """Creates or updates an event certificate configuration in Certificate_Configs."""
+    import json
+    sheet = _get_or_create_system_sheet("Certificate_Configs", _CONFIG_HEADERS)
+    slug = sanitize_for_sheet(config["event_slug"]).lower().replace(" ", "-")
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    layout_json = json.dumps(config.get("layout", {}))
+
+    row_values = [
+        slug,
+        sanitize_for_sheet(config.get("event_title", "")),
+        sanitize_for_sheet(config.get("sheet_id", "")),
+        sanitize_for_sheet(config.get("sheet_name", "")),
+        sanitize_for_sheet(config.get("template_file_id", "")),
+        sanitize_for_sheet(config.get("template_mime", "")),
+        "all_registered" if config.get("eligibility_mode") == "all_registered" else "participated_only",
+        "1" if str(config.get("enabled", "1")) in ("1", "true", "True") else "0",
+        sanitize_for_sheet(config.get("issue_date", "")),
+        sanitize_for_sheet(config.get("role_label", "Certificate of Participation")),
+        layout_json,
+        now_str,
+    ]
+
+    all_rows = sheet.get_all_values()
+    for idx, row in enumerate(all_rows[1:], start=2):
+        if row and row[0].strip().lower() == slug:
+            sheet.update(f"A{idx}:L{idx}", [row_values], value_input_option="USER_ENTERED")
+            return slug
+
+    sheet.append_row(row_values, value_input_option="USER_ENTERED")
+    return slug
+
+
+def verify_participant_eligibility(config, roll_number):
+    """Verifies whether a roll number is eligible for a certificate under the event's rule."""
+    roll_upper = roll_number.strip().upper()
+    if not roll_upper:
+        return {"eligible": False, "reason": "Please enter a valid Roll Number."}
+
+    participants = get_event_participants(config["sheet_id"], only_participated=False)
+    match = next((p for p in participants if p["roll"] == roll_upper), None)
+    if not match:
+        return {"eligible": False, "reason": f"Roll number {roll_upper} was not found in {config['event_title']}."}
+
+    if config.get("eligibility_mode") != "all_registered" and match["participated"] != "1":
+        return {
+            "eligible": False,
+            "reason": f"Roll number {roll_upper} is registered, but participation has not been marked (Participated = 0)."
+        }
+
+    return {"eligible": True, "participant": match}
+
+
+_ISSUED_HEADERS = [
+    "cert_id", "student_name", "roll", "event_title",
+    "role", "issue_date", "status", "issued_at"
+]
+
+
+def record_or_get_issued_certificate(event_slug, event_title, student_name, roll, role, issue_date):
+    """Returns existing certificate record for (roll, event_title) or creates and logs a new one."""
+    import hashlib
+    sheet = _get_or_create_system_sheet("Issued_Certificates", _ISSUED_HEADERS)
+    rows = sheet.get_all_values()
+    roll_upper = roll.strip().upper()
+
+    for row in rows[1:]:
+        if len(row) >= 4 and row[2].strip().upper() == roll_upper and row[3].strip().lower() == event_title.strip().lower():
+            return {
+                "cert_id": row[0],
+                "student_name": row[1],
+                "roll": row[2],
+                "event_title": row[3],
+                "role": row[4] if len(row) > 4 else role,
+                "issue_date": row[5] if len(row) > 5 else issue_date,
+                "status": row[6] if len(row) > 6 else "Official & Verified",
+            }
+
+    digest = hashlib.sha256(f"{event_slug}:{roll_upper}".encode()).hexdigest()[:6].upper()
+    year_str = datetime.now(IST).strftime("%Y")
+    slug_code = re.sub(r'[^A-Z0-9]', '', event_slug.upper())[:6] or "EVT"
+    cert_id = f"CERT-{year_str}-{slug_code}-{digest}"
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+
+    record = {
+        "cert_id": cert_id,
+        "student_name": sanitize_for_sheet(student_name),
+        "roll": sanitize_for_sheet(roll_upper),
+        "event_title": sanitize_for_sheet(event_title),
+        "role": sanitize_for_sheet(role),
+        "issue_date": sanitize_for_sheet(issue_date),
+        "status": "Official & Verified",
+    }
+    sheet.append_row([
+        record["cert_id"], record["student_name"], record["roll"],
+        record["event_title"], record["role"], record["issue_date"],
+        record["status"], now_str
+    ], value_input_option="USER_ENTERED")
+    return record
+
+
+def lookup_issued_certificate(query):
+    """Looks up an issued certificate by Cert ID or Roll Number in Issued_Certificates."""
+    q_upper = query.strip().upper()
+    if not q_upper:
+        return None
+    try:
+        sheet = _get_or_create_system_sheet("Issued_Certificates", _ISSUED_HEADERS)
+        rows = sheet.get_all_values()
+        for row in reversed(rows[1:]):
+            if len(row) >= 4 and (row[0].strip().upper() == q_upper or row[2].strip().upper() == q_upper):
+                return {
+                    "cert_id": row[0],
+                    "student_name": row[1],
+                    "roll": row[2],
+                    "event_title": row[3],
+                    "role": row[4] if len(row) > 4 else "Participant",
+                    "issue_date": row[5] if len(row) > 5 else "",
+                    "status": row[6] if len(row) > 6 else "Official & Verified",
+                }
+    except Exception as e:
+        print(f"Issued_Certificates lookup skipped/failed: {e}")
+    return None

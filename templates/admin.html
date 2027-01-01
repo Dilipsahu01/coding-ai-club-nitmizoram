@@ -1,0 +1,393 @@
+<!-- Copyright (c) 2026 Coding & AI Club, NIT Mizoram. All Rights Reserved. -->
+{% extends "base.html" %}
+{% block title %}Admin Certificate Studio – {{ global_data.club_name }}{% endblock %}
+
+{% block content %}
+<section class="section" style="max-width: 1120px; margin: 0 auto;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;">
+        <div>
+            <h2 style="margin-bottom: 4px;">Admin Certificate Studio</h2>
+            <p style="margin: 0;">Signed in as <strong>{{ admin_user }}</strong>. Configure templates, click-to-place fields, set participation rules, and email participants via BCC.</p>
+        </div>
+        <form method="POST" action="/admin/logout" style="margin: 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="notice-detail-btn" style="background: #c62828; border-color: #c62828; cursor: pointer;">Logout</button>
+        </form>
+    </div>
+
+    {% if load_error %}
+    <div class="verify-card" style="border-top-color: #c62828; margin-bottom: 24px;">
+        <p style="color: #c62828; margin: 0;"><strong>Google Sheets Warning:</strong> {{ load_error }}</p>
+    </div>
+    {% endif %}
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; text-align: left;">
+        <!-- Left Panel: Event & Template Controls -->
+        <div class="event-card" style="max-width: none; text-align: left; align-items: stretch; padding: 24px;">
+            <h3 style="margin-bottom: 14px;">1. Event &amp; Eligibility Settings</h3>
+
+            <label for="savedConfigSelect" style="font-weight: 600; font-size: 0.88rem;">Load Existing Config</label>
+            <select id="savedConfigSelect" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- New Certificate Config --</option>
+                {% for slug, cfg in configs.items() %}
+                <option value="{{ slug }}">{{ cfg.event_title }} ({{ 'Active' if cfg.enabled == '1' else 'Disabled' }})</option>
+                {% endfor %}
+            </select>
+
+            <label for="sheetSelect" style="font-weight: 600; font-size: 0.88rem;">Participant Google Sheet</label>
+            <select id="sheetSelect" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="">-- Select Google Sheet --</option>
+                {% for s in sheets %}
+                <option value="{{ s.id }}" data-name="{{ s.name }}">{{ s.name }}</option>
+                {% endfor %}
+            </select>
+
+            <label for="eventTitle" style="font-weight: 600; font-size: 0.88rem;">Event Display Title</label>
+            <input type="text" id="eventTitle" placeholder="e.g. Innovaite 2026" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;">
+                <div>
+                    <label for="roleLabel" style="font-weight: 600; font-size: 0.85rem;">Role / Title</label>
+                    <input type="text" id="roleLabel" value="Certificate of Participation" style="width: 100%; padding: 8px; margin-top: 4px; border-radius: 8px; border: 1px solid var(--border);">
+                </div>
+                <div>
+                    <label for="issueDate" style="font-weight: 600; font-size: 0.85rem;">Issue Date</label>
+                    <input type="text" id="issueDate" placeholder="e.g. January 1, 2027" style="width: 100%; padding: 8px; margin-top: 4px; border-radius: 8px; border: 1px solid var(--border);">
+                </div>
+            </div>
+
+            <label for="eligibilityMode" style="font-weight: 600; font-size: 0.88rem;">Who Can Download Certificate?</label>
+            <select id="eligibilityMode" style="width: 100%; padding: 9px; margin: 6px 0 14px 0; border-radius: 8px; border: 1px solid var(--border);">
+                <option value="participated_only">Only Participated (Participated == 1)</option>
+                <option value="all_registered">All Registered Participants</option>
+            </select>
+
+            <label style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.88rem; margin-bottom: 16px; cursor: pointer;">
+                <input type="checkbox" id="certEnabled" checked>
+                Enable Public Certificate Download (/certificate)
+            </label>
+
+            <hr style="margin: 10px 0 16px 0;">
+            <h3 style="margin-bottom: 10px;">2. Certificate Template (PNG / JPEG / PDF)</h3>
+            <input type="file" id="templateFile" accept=".png,.jpg,.jpeg,.pdf" style="margin-bottom: 10px;">
+            <button type="button" id="uploadBtn" class="notice-detail-btn" style="width: 100%; cursor: pointer; margin-bottom: 12px;">Upload Template to Drive</button>
+            <input type="hidden" id="templateFileId">
+            <input type="hidden" id="templateMime">
+            <p id="uploadStatus" style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 14px;"></p>
+
+            <button type="button" id="saveConfigBtn" class="notice-detail-btn" style="width: 100%; background: #2e7d32; border-color: #2e7d32; cursor: pointer;">Save Certificate Configuration</button>
+            <p id="saveStatus" style="font-size: 0.85rem; margin-top: 10px; font-weight: 600;"></p>
+        </div>
+
+        <!-- Right Panel: Interactive Canvas Coordinate Mapper -->
+        <div class="event-card" style="max-width: none; text-align: left; align-items: stretch; padding: 24px;">
+            <h3 style="margin-bottom: 10px;">3. Click Canvas to Place Fields</h3>
+            <p style="font-size: 0.84rem; margin-bottom: 12px;">Select a field below, then click anywhere on the certificate preview to set its exact position.</p>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px;">
+                <select id="activeFieldSelect" style="padding: 8px; border-radius: 8px; border: 1px solid var(--border); font-weight: 600;">
+                    <option value="name">Student Name</option>
+                    <option value="roll">Roll Number</option>
+                    <option value="event_title">Event Title</option>
+                    <option value="cert_id">Certificate ID</option>
+                    <option value="issue_date">Issue Date</option>
+                    <option value="qr_code">QR Code</option>
+                </select>
+                <label style="font-size: 0.82rem; display: flex; align-items: center; gap: 4px;">
+                    <input type="checkbox" id="fieldEnabled" checked> Show
+                </label>
+                <label style="font-size: 0.82rem;">Size:
+                    <input type="number" id="fieldSize" value="36" min="8" max="120" style="width: 62px; padding: 4px; border-radius: 6px; border: 1px solid var(--border);">
+                </label>
+                <label style="font-size: 0.82rem;">Color:
+                    <input type="color" id="fieldColor" value="#0a1f44">
+                </label>
+            </div>
+
+            <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #eef2f7; margin-bottom: 16px;">
+                <canvas id="certCanvas" width="800" height="565" style="width: 100%; height: auto; display: block; cursor: crosshair;"></canvas>
+            </div>
+
+            <hr style="margin: 8px 0 16px 0;">
+            <h3 style="margin-bottom: 10px;">4. Pre-Filled BCC Mail to Participants</h3>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+                <select id="mailFilter" style="padding: 8px; border-radius: 8px; border: 1px solid var(--border);">
+                    <option value="1">Only Participated (Participated == 1)</option>
+                    <option value="0">All Registered Participants</option>
+                </select>
+                <button type="button" id="fetchEmailsBtn" class="notice-detail-btn" style="cursor: pointer;">Load BCC Emails</button>
+            </div>
+            <p id="emailStatus" style="font-size: 0.84rem; color: var(--text-muted); margin-bottom: 10px;"></p>
+            <div id="mailActions" style="display: none;">
+                <a id="mailtoLink" href="#" class="notice-detail-btn" style="display: inline-block; margin-bottom: 8px;">Open Pre-Filled BCC Email</a>
+                <textarea id="bccListBox" rows="3" readonly style="width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--border); font-size: 0.8rem;"></textarea>
+            </div>
+        </div>
+    </div>
+</section>
+
+<script>
+(function () {
+    const CSRF_TOKEN = {{ csrf_token | tojson }};
+    const SAVED_CONFIGS = {{ configs | tojson }};
+    const DEFAULT_LAYOUT = {{ default_layout | tojson }};
+    let layout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+    let previewImg = null;
+
+    const canvas = document.getElementById('certCanvas');
+    const ctx = canvas.getContext('2d');
+    const activeFieldEl = document.getElementById('activeFieldSelect');
+    const fieldEnabledEl = document.getElementById('fieldEnabled');
+    const fieldSizeEl = document.getElementById('fieldSize');
+    const fieldColorEl = document.getElementById('fieldColor');
+
+    const SAMPLE_TEXT = {
+        name: "AARAV SHARMA",
+        roll: "BT24CS028",
+        event_title: "Innovaite 2026",
+        cert_id: "CERT-2027-INV-A1B2C3",
+        issue_date: "January 1, 2027",
+        qr_code: "[QR]"
+    };
+
+    function syncFieldInputs() {
+        const key = activeFieldEl.value;
+        const cfg = layout[key] || { enabled: true, x: 50, y: 50, size: 24, color: "#0a1f44" };
+        fieldEnabledEl.checked = !!cfg.enabled;
+        fieldSizeEl.value = cfg.size || 24;
+        fieldColorEl.value = cfg.color || "#0a1f44";
+    }
+
+    function drawCanvas() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (previewImg) {
+            ctx.drawImage(previewImg, 0, 0, canvas.width, canvas.height);
+        } else {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.strokeStyle = "#cbd5e1";
+            ctx.lineWidth = 4;
+            ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
+            ctx.fillStyle = "#64748b";
+            ctx.font = "18px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("Upload a PNG / JPEG / PDF template (or click to test coordinates)", canvas.width / 2, canvas.height / 2);
+        }
+
+        const scale = canvas.width / 1000.0;
+        Object.keys(layout).forEach(function (key) {
+            const cfg = layout[key];
+            if (!cfg || !cfg.enabled) return;
+            const px = (cfg.x / 100.0) * canvas.width;
+            const py = (cfg.y / 100.0) * canvas.height;
+            const isSelected = (key === activeFieldEl.value);
+
+            if (key === 'qr_code') {
+                const sz = (cfg.size / 100.0) * canvas.width;
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+                ctx.strokeStyle = isSelected ? "#d32f2f" : "#0a1f44";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(px - sz / 2, py - sz / 2, sz, sz);
+                ctx.fillStyle = "#0a1f44";
+                ctx.font = "bold 13px sans-serif";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("QR", px, py);
+                return;
+            }
+
+            const fontSize = Math.max(10, Math.round((cfg.size || 24) * scale));
+            ctx.font = "bold " + fontSize + "px sans-serif";
+            ctx.fillStyle = cfg.color || "#0a1f44";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(SAMPLE_TEXT[key] || key, px, py);
+
+            if (isSelected) {
+                ctx.strokeStyle = "#d32f2f";
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(px, py, 6, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+        });
+    }
+
+    canvas.addEventListener('click', function (e) {
+        const rect = canvas.getBoundingClientRect();
+        const xPct = Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10;
+        const yPct = Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10;
+        const key = activeFieldEl.value;
+        layout[key] = layout[key] || {};
+        layout[key].x = xPct;
+        layout[key].y = yPct;
+        layout[key].enabled = fieldEnabledEl.checked;
+        layout[key].size = Number(fieldSizeEl.value) || 24;
+        layout[key].color = fieldColorEl.value || "#0a1f44";
+        drawCanvas();
+    });
+
+    activeFieldEl.addEventListener('change', function () { syncFieldInputs(); drawCanvas(); });
+    [fieldEnabledEl, fieldSizeEl, fieldColorEl].forEach(function (el) {
+        el.addEventListener('input', function () {
+            const key = activeFieldEl.value;
+            layout[key] = layout[key] || {};
+            layout[key].enabled = fieldEnabledEl.checked;
+            layout[key].size = Number(fieldSizeEl.value) || 24;
+            layout[key].color = fieldColorEl.value || "#0a1f44";
+            drawCanvas();
+        });
+    });
+
+    function loadPreviewFromUrl(url, mime) {
+        if (mime === 'application/pdf') {
+            previewImg = null;
+            drawCanvas();
+            return;
+        }
+        const img = new Image();
+        img.onload = function () {
+            canvas.width = 800;
+            canvas.height = Math.round(800 * (img.height / img.width)) || 565;
+            previewImg = img;
+            drawCanvas();
+        };
+        img.src = url;
+    }
+
+    document.getElementById('templateFile').addEventListener('change', function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.type && file.type.startsWith('image/')) {
+            loadPreviewFromUrl(URL.createObjectURL(file), file.type);
+        } else {
+            previewImg = null;
+            drawCanvas();
+        }
+    });
+
+    document.getElementById('sheetSelect').addEventListener('change', function (e) {
+        const opt = e.target.selectedOptions[0];
+        if (opt && opt.dataset.name && !document.getElementById('eventTitle').value) {
+            document.getElementById('eventTitle').value = opt.dataset.name;
+        }
+    });
+
+    document.getElementById('savedConfigSelect').addEventListener('change', function (e) {
+        const slug = e.target.value;
+        if (!slug || !SAVED_CONFIGS[slug]) return;
+        const cfg = SAVED_CONFIGS[slug];
+        document.getElementById('sheetSelect').value = cfg.sheet_id || '';
+        document.getElementById('eventTitle').value = cfg.event_title || '';
+        document.getElementById('roleLabel').value = cfg.role_label || 'Certificate of Participation';
+        document.getElementById('issueDate').value = cfg.issue_date || '';
+        document.getElementById('eligibilityMode').value = cfg.eligibility_mode || 'participated_only';
+        document.getElementById('certEnabled').checked = (cfg.enabled === '1');
+        document.getElementById('templateFileId').value = cfg.template_file_id || '';
+        document.getElementById('templateMime').value = cfg.template_mime || '';
+        layout = Object.assign(JSON.parse(JSON.stringify(DEFAULT_LAYOUT)), cfg.layout || {});
+        syncFieldInputs();
+        if (cfg.template_file_id) {
+            loadPreviewFromUrl('/admin/api/template/' + encodeURIComponent(cfg.template_file_id), cfg.template_mime);
+        } else {
+            drawCanvas();
+        }
+    });
+
+    document.getElementById('uploadBtn').addEventListener('click', async function () {
+        const fileInput = document.getElementById('templateFile');
+        const statusEl = document.getElementById('uploadStatus');
+        if (!fileInput.files.length) {
+            statusEl.textContent = "Please choose a PNG, JPEG, or PDF file first.";
+            return;
+        }
+        const formData = new FormData();
+        formData.append('template', fileInput.files[0]);
+        statusEl.textContent = "Uploading template to Google Drive...";
+        const res = await fetch('/admin/api/upload-template', {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': CSRF_TOKEN },
+            body: formData
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            statusEl.textContent = "Upload failed: " + (data.error || res.status);
+            return;
+        }
+        document.getElementById('templateFileId').value = data.file_id;
+        document.getElementById('templateMime').value = data.mime_type;
+        statusEl.textContent = "Uploaded to Drive! File ID: " + data.file_id;
+    });
+
+    document.getElementById('saveConfigBtn').addEventListener('click', async function () {
+        const sheetSel = document.getElementById('sheetSelect');
+        const saveStatus = document.getElementById('saveStatus');
+        const selectedOpt = sheetSel.selectedOptions[0];
+        const payload = {
+            event_slug: document.getElementById('savedConfigSelect').value,
+            event_title: document.getElementById('eventTitle').value.trim(),
+            sheet_id: sheetSel.value,
+            sheet_name: selectedOpt ? (selectedOpt.dataset.name || '') : '',
+            template_file_id: document.getElementById('templateFileId').value,
+            template_mime: document.getElementById('templateMime').value,
+            eligibility_mode: document.getElementById('eligibilityMode').value,
+            enabled: document.getElementById('certEnabled').checked ? '1' : '0',
+            role_label: document.getElementById('roleLabel').value.trim(),
+            issue_date: document.getElementById('issueDate').value.trim(),
+            layout: layout
+        };
+        saveStatus.textContent = "Saving configuration...";
+        const res = await fetch('/admin/api/save-config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF_TOKEN },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            saveStatus.style.color = "#c62828";
+            saveStatus.textContent = "Error: " + (data.error || res.status);
+            return;
+        }
+        saveStatus.style.color = "#2e7d32";
+        saveStatus.textContent = "Saved! Student link: " + window.location.origin + "/certificate?event=" + encodeURIComponent(data.event_slug);
+    });
+
+    document.getElementById('fetchEmailsBtn').addEventListener('click', async function () {
+        const sheetId = document.getElementById('sheetSelect').value;
+        const onlyPart = document.getElementById('mailFilter').value;
+        const statusEl = document.getElementById('emailStatus');
+        if (!sheetId) {
+            statusEl.textContent = "Select a Participant Google Sheet first.";
+            return;
+        }
+        statusEl.textContent = "Loading emails from Google Sheets...";
+        const res = await fetch('/admin/api/participants?sheet_id=' + encodeURIComponent(sheetId) + '&only_participated=' + encodeURIComponent(onlyPart));
+        const data = await res.json();
+        if (!res.ok) {
+            statusEl.textContent = "Error: " + (data.error || res.status);
+            return;
+        }
+        statusEl.textContent = "Found " + data.email_count + " unique participant email(s).";
+        const bccStr = data.emails.join(',');
+        const title = document.getElementById('eventTitle').value.trim() || "Coding & AI Club Event";
+        const slug = document.getElementById('savedConfigSelect').value || title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        const certLink = window.location.origin + "/certificate?event=" + encodeURIComponent(slug);
+        const subject = encodeURIComponent("Certificate Available: " + title + " | Coding & AI Club, NIT Mizoram");
+        const body = encodeURIComponent(
+            "Dear Participant,\n\n" +
+            "Thank you for participating in " + title + "!\n\n" +
+            "You can download your official certificate using your Roll Number here:\n" +
+            certLink + "\n\n" +
+            "Best regards,\nCoding & AI Club, NIT Mizoram"
+        );
+        document.getElementById('mailtoLink').href = "mailto:?bcc=" + encodeURIComponent(bccStr) + "&subject=" + subject + "&body=" + body;
+        document.getElementById('bccListBox').value = bccStr;
+        document.getElementById('mailActions').style.display = "block";
+    });
+
+    syncFieldInputs();
+    drawCanvas();
+})();
+</script>
+{% endblock %}

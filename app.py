@@ -10,11 +10,16 @@ def new_getaddrinfo(*args, **kwargs):
     return ipv4_responses if ipv4_responses else responses
 socket.getaddrinfo = new_getaddrinfo
 
-from flask import Flask, render_template, send_from_directory, request, redirect, Response
+from flask import Flask, render_template, send_from_directory, request, redirect, Response, session, jsonify, send_file, url_for
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_talisman import Talisman
+from werkzeug.security import check_password_hash
+from functools import wraps
 import os
+import io
+import hmac
+import secrets
 import importlib
 import time
 import re
@@ -45,6 +50,13 @@ load_dotenv()
 template_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), 'templates'))
 app = Flask(__name__, template_folder=template_dir)
 app.secret_key = os.environ.get('FLASK_SECRET_KEY', os.urandom(24))
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=(os.environ.get('VERCEL') == '1'),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=2),
+    MAX_CONTENT_LENGTH=8 * 1024 * 1024,
+)
 
 # Initialize Security Headers (Talisman)
 csp = {
@@ -52,7 +64,7 @@ csp = {
     'script-src': ["'self'", "'unsafe-inline'"],
     'style-src': ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
     'font-src': ["'self'", "https://fonts.gstatic.com"],
-    'img-src': ["'self'", "data:", "https://ui-avatars.com"]
+    'img-src': ["'self'", "data:", "blob:", "https://ui-avatars.com"]
 }
 talisman = Talisman(app, content_security_policy=csp, force_https=False)
 
@@ -98,7 +110,10 @@ def add_header(response):
     is_dynamic = (
         request.path == '/attendance' or 
         request.path.startswith('/apply/') or 
-        request.path.startswith('/register')
+        request.path.startswith('/register') or
+        request.path.startswith('/admin') or
+        request.path.startswith('/certificate') or
+        request.path.startswith('/verify')
     )
     
     # Check if the request is for a static asset
@@ -440,6 +455,9 @@ def verify_certificate():
                         cert_data = val
                         break
             if not cert_data:
+                from google_sheets import lookup_issued_certificate
+                cert_data = lookup_issued_certificate(query)
+            if not cert_data:
                 error = f"No certificate record found for '{query}'. Please verify the ID or Roll Number."
     return render_template('verify.html', cert_data=cert_data, query=query, error=error)
 
@@ -447,6 +465,9 @@ def verify_certificate():
 def verify_certificate_id(cert_id):
     cert_id = cert_id.strip().upper()
     cert_data = data.CERTIFICATES_DATA.get(cert_id)
+    if not cert_data:
+        from google_sheets import lookup_issued_certificate
+        cert_data = lookup_issued_certificate(cert_id)
     error = None
     if not cert_data:
         error = f"No certificate record found for '{cert_id}'."
@@ -494,6 +515,259 @@ def event_google_calendar(event_slug):
 
     google_url = f"https://calendar.google.com/calendar/render?action=TEMPLATE&text={title}&dates={dtstart}/{dtend}&details={details}&location={location}"
     return redirect(google_url, code=302)
+
+
+# ==============================================================================
+# ADMIN PORTAL (HARDENED AUTH, CANVAS CONFIGURATOR & PRE-FILLED BCC MAIL)
+# ==============================================================================
+
+def _get_csrf_token():
+    if 'csrf_token' not in session:
+        session['csrf_token'] = secrets.token_urlsafe(32)
+    return session['csrf_token']
+
+
+def _verify_csrf_token():
+    expected = session.get('csrf_token', '')
+    provided = request.headers.get('X-CSRF-Token') or request.form.get('csrf_token', '')
+    return bool(expected and provided and hmac.compare_digest(expected, provided))
+
+
+def admin_required(view_func):
+    @wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not session.get('is_admin'):
+            if request.path.startswith('/admin/api/'):
+                return jsonify({"error": "Unauthorized"}), 401
+            return redirect(url_for('admin_login'))
+        return view_func(*args, **kwargs)
+    return wrapped
+
+
+@app.route('/admin/login', methods=['GET', 'POST'])
+@limiter.limit("5 per minute", methods=["POST"], error_message="Too many login attempts. Please wait a minute.")
+def admin_login():
+    if session.get('is_admin'):
+        return redirect(url_for('admin_dashboard'))
+
+    error = None
+    if request.method == 'POST':
+        if not _verify_csrf_token():
+            return render_template('admin_login.html', csrf_token=_get_csrf_token(), error="Invalid or expired security token. Please try again."), 403
+
+        expected_user = os.environ.get('ADMIN_USERNAME', 'admin').strip()
+        expected_hash = os.environ.get('ADMIN_PASSWORD_HASH', '').strip()
+        if not expected_hash:
+            return render_template('admin_login.html', csrf_token=_get_csrf_token(), error="Admin login is not configured on this server (missing ADMIN_PASSWORD_HASH)."), 503
+
+        username = request.form.get('username', '').strip()
+        password = request.form.get('password', '')
+
+        user_ok = hmac.compare_digest(username.encode('utf-8'), expected_user.encode('utf-8'))
+        pass_ok = check_password_hash(expected_hash, password)
+
+        if user_ok and pass_ok:
+            session.clear()
+            session.permanent = True
+            session['is_admin'] = True
+            session['admin_user'] = expected_user
+            session['csrf_token'] = secrets.token_urlsafe(32)
+            return redirect(url_for('admin_dashboard'))
+
+        error = "Invalid username or password."
+        return render_template('admin_login.html', csrf_token=_get_csrf_token(), error=error), 401
+
+    return render_template('admin_login.html', csrf_token=_get_csrf_token(), error=error)
+
+
+@app.route('/admin/logout', methods=['POST'])
+@admin_required
+def admin_logout():
+    if not _verify_csrf_token():
+        return jsonify({"error": "Invalid CSRF token"}), 403
+    session.clear()
+    return redirect(url_for('admin_login'))
+
+
+@app.route('/admin')
+@admin_required
+def admin_dashboard():
+    from google_sheets import list_event_sheets, get_certificate_configs
+    from certificates import DEFAULT_LAYOUT
+
+    sheets = []
+    configs = {}
+    load_error = None
+    try:
+        sheets = list_event_sheets()
+        configs = get_certificate_configs()
+    except Exception as e:
+        load_error = str(e)
+
+    return render_template(
+        'admin.html',
+        csrf_token=_get_csrf_token(),
+        sheets=sheets,
+        configs=configs,
+        default_layout=DEFAULT_LAYOUT,
+        load_error=load_error,
+        admin_user=session.get('admin_user', 'admin'),
+    )
+
+
+@app.route('/admin/api/upload-template', methods=['POST'])
+@admin_required
+def admin_upload_template():
+    if not _verify_csrf_token():
+        return jsonify({"error": "Invalid CSRF token"}), 403
+
+    file = request.files.get('template')
+    if not file or not file.filename:
+        return jsonify({"error": "No file provided."}), 400
+
+    ext = os.path.splitext(file.filename)[1].lower()
+    allowed = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.pdf': 'application/pdf'}
+    if ext not in allowed:
+        return jsonify({"error": "Only PNG, JPEG, or PDF files are allowed."}), 400
+
+    raw_bytes = file.read()
+    if not raw_bytes or len(raw_bytes) > 7 * 1024 * 1024:
+        return jsonify({"error": "File must be non-empty and under 7 MB."}), 400
+
+    is_valid_magic = (
+        (ext == '.png' and raw_bytes.startswith(b'\x89PNG\r\n\x1a\n')) or
+        (ext in ('.jpg', '.jpeg') and raw_bytes.startswith(b'\xff\xd8\xff')) or
+        (ext == '.pdf' and raw_bytes.startswith(b'%PDF'))
+    )
+    if not is_valid_magic:
+        return jsonify({"error": "File content does not match its extension."}), 400
+
+    from google_sheets import upload_certificate_template
+    safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', file.filename)
+    mime_type = allowed[ext]
+    file_id = upload_certificate_template(safe_name, raw_bytes, mime_type)
+    return jsonify({"file_id": file_id, "mime_type": mime_type})
+
+
+@app.route('/admin/api/template/<file_id>')
+@admin_required
+def admin_get_template(file_id):
+    if not re.match(r'^[A-Za-z0-9_-]{10,128}$', file_id):
+        return jsonify({"error": "Invalid file ID"}), 400
+    from google_sheets import download_certificate_template
+    data_bytes, mime_type = download_certificate_template(file_id)
+    return Response(data_bytes, mimetype=mime_type)
+
+
+@app.route('/admin/api/save-config', methods=['POST'])
+@admin_required
+def admin_save_config():
+    if not _verify_csrf_token():
+        return jsonify({"error": "Invalid CSRF token"}), 403
+
+    payload = request.get_json(silent=True) or {}
+    if not payload.get('event_title') or not payload.get('sheet_id') or not payload.get('template_file_id'):
+        return jsonify({"error": "Event title, Google Sheet, and certificate template are required."}), 400
+
+    if not payload.get('event_slug'):
+        payload['event_slug'] = re.sub(r'[^a-z0-9]+', '-', payload['event_title'].lower()).strip('-')
+
+    from google_sheets import save_certificate_config
+    slug = save_certificate_config(payload)
+    return jsonify({"status": "saved", "event_slug": slug})
+
+
+@app.route('/admin/api/participants')
+@admin_required
+def admin_get_participants():
+    sheet_id = request.args.get('sheet_id', '').strip()
+    only_part = request.args.get('only_participated', '0') == '1'
+    if not re.match(r'^[A-Za-z0-9_-]{10,128}$', sheet_id):
+        return jsonify({"error": "Invalid sheet ID"}), 400
+
+    from google_sheets import get_event_participants
+    participants = get_event_participants(sheet_id, only_participated=only_part)
+    emails = sorted({p['email'] for p in participants if p.get('email')})
+    return jsonify({
+        "count": len(participants),
+        "email_count": len(emails),
+        "emails": emails,
+    })
+
+
+# ==============================================================================
+# STUDENT CERTIFICATE CLAIM & DOWNLOAD (/certificate)
+# ==============================================================================
+
+@app.route('/certificate', methods=['GET', 'POST'])
+@limiter.limit("15 per minute", methods=["POST"], error_message="Too many requests. Please wait a minute.")
+def claim_certificate():
+    from google_sheets import (
+        get_certificate_configs,
+        verify_participant_eligibility,
+        record_or_get_issued_certificate,
+        download_certificate_template,
+    )
+    from certificates import render_certificate_pdf
+
+    configs = {}
+    error = None
+    try:
+        all_configs = get_certificate_configs()
+        configs = {k: v for k, v in all_configs.items() if v.get('enabled') == '1' and v.get('template_file_id')}
+    except Exception as e:
+        error = f"Unable to load certificate events: {e}"
+
+    selected_slug = (request.form.get('event_slug') or request.args.get('event', '')).strip().lower()
+    roll = request.form.get('roll', '').strip().upper()
+
+    if request.method == 'POST' and not error:
+        cfg = configs.get(selected_slug)
+        if not cfg:
+            error = "Selected event does not have active certificates."
+        elif not roll:
+            error = "Please enter your Roll Number."
+        else:
+            check = verify_participant_eligibility(cfg, roll)
+            if not check.get('eligible'):
+                error = check.get('reason', 'Not eligible for this certificate.')
+            else:
+                participant = check['participant']
+                issue_date = cfg.get('issue_date') or get_ist_now().strftime("%B %d, %Y")
+                role_label = cfg.get('role_label') or "Certificate of Participation"
+                record = record_or_get_issued_certificate(
+                    selected_slug,
+                    cfg['event_title'],
+                    participant['name'],
+                    participant['roll'],
+                    role_label,
+                    issue_date,
+                )
+                tpl_bytes, tpl_mime = download_certificate_template(cfg['template_file_id'])
+                verify_url = f"{request.url_root.rstrip('/')}/verify/{record['cert_id']}"
+                pdf_bytes = render_certificate_pdf(
+                    tpl_bytes,
+                    tpl_mime,
+                    cfg.get('layout', {}),
+                    {
+                        "name": record['student_name'],
+                        "roll": record['roll'],
+                        "event_title": record['event_title'],
+                        "cert_id": record['cert_id'],
+                        "issue_date": record['issue_date'],
+                    },
+                    verify_url,
+                )
+                safe_roll = re.sub(r'[^A-Za-z0-9_-]', '_', record['roll'])
+                safe_slug = re.sub(r'[^A-Za-z0-9_-]', '_', selected_slug)
+                return send_file(
+                    io.BytesIO(pdf_bytes),
+                    mimetype='application/pdf',
+                    as_attachment=True,
+                    download_name=f"{safe_slug}_{safe_roll}_certificate.pdf",
+                )
+
+    return render_template('certificate.html', configs=configs, selected_slug=selected_slug, roll=roll, error=error)
 
 
 @app.route('/robots.txt')
