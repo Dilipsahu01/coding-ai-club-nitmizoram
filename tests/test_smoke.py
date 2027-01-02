@@ -67,6 +67,18 @@ class TestSmokeSuite(unittest.TestCase):
         self.assertEqual(vcfg.get('regions'), ['bom1'])
         self.assertIs(vcfg.get('git', {}).get('deploymentEnabled'), False)
 
+        style_headers = [
+            h.get('headers', [])
+            for h in vcfg.get('headers', [])
+            if h.get('source') == '/static/style.css'
+        ]
+        self.assertTrue(style_headers, "vercel.json must define explicit Cache-Control for /static/style.css")
+        style_cc = next(
+            (hdr.get('value', '') for hdr in style_headers[-1] if hdr.get('key') == 'Cache-Control'),
+            '',
+        )
+        self.assertNotIn('immutable', style_cc)
+
         robots_path = os.path.join(self.root_dir, 'robots.txt')
         with open(robots_path, 'r', encoding='utf-8') as f:
             self.assertIn('Disallow: /admin/', f.read())
@@ -76,9 +88,13 @@ class TestSmokeSuite(unittest.TestCase):
             self.assertIn('@coding-ai-club-nitmz', f.read())
 
     def test_public_and_security_smoke_routes(self):
+        from app import get_style_version
+
         home = self.client.get('/')
         self.assertEqual(home.status_code, 200)
         self.assertIn(b'clubLoader', home.data)
+        self.assertIn(b'id="clubLoader" class="club-loader-overlay" aria-hidden="true" hidden', home.data)
+        self.assertIn(f'/static/style.css?v={get_style_version()}'.encode('utf-8'), home.data)
         self.assertIn(b'club-select', home.data)
 
         cert_page = self.client.get('/certificate')

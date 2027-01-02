@@ -36,7 +36,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Noto+Sans:ital,wght@0,300;0,400;0,600;1,400&family=Noto+Sans+Devanagari:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v={{ style_version }}">
     <link rel="icon" href="/static/images/club-logo.png" type="image/png">
 
     <!-- Schema.org JSON-LD Structured Data -->
@@ -184,7 +184,7 @@
 </head>
 
 <body>
-    <div id="clubLoader" class="club-loader-overlay" aria-hidden="true">
+    <div id="clubLoader" class="club-loader-overlay" aria-hidden="true" hidden>
         <canvas id="clubLoaderCanvas" class="club-loader-canvas" width="280" height="280"></canvas>
         <div id="clubLoaderStatus" class="club-loader-status">LOADING...</div>
     </div>
@@ -431,6 +431,7 @@
                 if (statusEl && msg) statusEl.textContent = msg;
                 clearTimeout(delayTimer);
                 var activate = function () {
+                    overlay.hidden = false;
                     overlay.classList.add('is-active');
                     overlay.setAttribute('aria-hidden', 'false');
                     if (!rafId) drawWave();
@@ -443,6 +444,7 @@
                 clearTimeout(delayTimer);
                 overlay.classList.remove('is-active');
                 overlay.setAttribute('aria-hidden', 'true');
+                overlay.hidden = true;
                 if (rafId) {
                     cancelAnimationFrame(rafId);
                     rafId = null;
@@ -450,6 +452,7 @@
             };
 
             document.addEventListener('submit', function (e) {
+                if (e.defaultPrevented) return;
                 var form = e.target;
                 if (!form || form.dataset.noLoader) return;
                 var act = form.getAttribute('action') || '';
@@ -464,15 +467,24 @@
             });
 
             document.addEventListener('click', function (e) {
+                if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                 var link = e.target.closest('a[href^="/"]');
                 if (!link || link.target === '_blank' || link.hasAttribute('download')) return;
                 var href = link.getAttribute('href');
-                if (href && href !== '#' && href.indexOf('mailto:') !== 0) {
-                    window.showClubLoader('LOADING PAGE...', false);
+                if (!href || href === '#' || href.indexOf('//') === 0 || href.indexOf('mailto:') === 0) return;
+                try {
+                    var targetUrl = new URL(link.href, window.location.href);
+                    if (targetUrl.pathname === window.location.pathname && targetUrl.search === window.location.search && targetUrl.hash) {
+                        return;
+                    }
+                } catch (err) {
+                    return;
                 }
+                window.showClubLoader('LOADING PAGE...', false);
             });
 
             window.addEventListener('pageshow', window.hideClubLoader);
+            window.addEventListener('pagehide', window.hideClubLoader);
         })();
     </script>
     <main style="flex:1;display:flex;flex-direction:column;">
