@@ -19,6 +19,7 @@ from functools import wraps
 import os
 import io
 import hmac
+import hashlib
 import secrets
 import importlib
 import time
@@ -98,6 +99,27 @@ def reload_data_if_modified():
     except Exception as e:
         print(f"Failed to dynamically reload data.py: {e}")
 
+_style_version_cache = {"mtime": None, "version": "1"}
+
+
+def get_style_version():
+    """Return a short SHA-256 hash of static/style.css for cache busting."""
+    if os.environ.get('VERCEL') == '1' and _style_version_cache["mtime"] is not None:
+        return _style_version_cache["version"]
+    style_path = os.path.join(app.root_path, 'static', 'style.css')
+    try:
+        mtime = os.path.getmtime(style_path)
+        if _style_version_cache["mtime"] == mtime:
+            return _style_version_cache["version"]
+        with open(style_path, 'rb') as f:
+            digest = hashlib.sha256(f.read()).hexdigest()[:12]
+        _style_version_cache["mtime"] = mtime
+        _style_version_cache["version"] = digest
+        return digest
+    except OSError:
+        return _style_version_cache["version"]
+
+
 # Context processor makes 'global_data' available in every template
 @app.context_processor
 def inject_global_data():
@@ -107,6 +129,7 @@ def inject_global_data():
         stats_data=data.STATS_DATA,
         now=get_ist_now(),
         is_vercel=(os.environ.get('VERCEL') == '1'),
+        style_version=get_style_version(),
     )
 
 # Configure caching based on request type: prevent caching for dynamic templates in development, but cache in production

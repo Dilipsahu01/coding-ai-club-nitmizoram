@@ -14,6 +14,15 @@
       ]
     },
     {
+      "source": "/static/style.css",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, must-revalidate"
+        }
+      ]
+    },
+    {
       "source": "/(robots\\.txt|sitemap\\.xml)",
       "headers": [
         {
