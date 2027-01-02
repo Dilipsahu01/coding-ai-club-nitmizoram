@@ -1,11 +1,12 @@
 # Copyright (c) 2026 Coding & AI Club, NIT Mizoram. All Rights Reserved.
 import unittest
 from unittest.mock import patch
-from app import app
+from app import app, limiter
 
 class TestWebRoutes(unittest.TestCase):
     def setUp(self):
         app.config['TESTING'] = True
+        limiter.reset()
         self.client = app.test_client()
 
     def test_all_get_routes(self):
@@ -34,35 +35,42 @@ class TestWebRoutes(unittest.TestCase):
 
     @patch('google_sheets.background_sync_worker')
     def test_single_registration_scenarios(self, mock_sync):
-        # Scenario A: Successful registration
-        mock_sync.return_value = {"status": "success"}
-        valid_payload = {
-            'name': 'TEST STUDENT',
-            'roll': 'BT23CS099',
-            'email': 'test@nitmz.ac.in',
-            'phone': '9876543210',
-            'branch': 'Computer Science & Engineering',
-            'degree': 'B.Tech',
-            'year': '3rd Year',
-            'eventName': '24 Hours Hackathon',
-            'skills': 'Python and Flask development'
-        }
-        response = self.client.post('/register', data=valid_payload)
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Registration Successful", response.data)
+        from data import EVENT_DATA
+        target_evt = next(e for e in EVENT_DATA if e['title'] == '24 Hours Hackathon')
+        orig_open = target_evt.get('registration_open')
+        target_evt['registration_open'] = True
+        try:
+            # Scenario A: Successful registration
+            mock_sync.return_value = {"status": "success"}
+            valid_payload = {
+                'name': 'TEST STUDENT',
+                'roll': 'BT23CS099',
+                'email': 'test@nitmz.ac.in',
+                'phone': '9876543210',
+                'branch': 'Computer Science & Engineering',
+                'degree': 'B.Tech',
+                'year': '3rd Year',
+                'eventName': '24 Hours Hackathon',
+                'skills': 'Python and Flask development'
+            }
+            response = self.client.post('/register', data=valid_payload)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b"Registration Successful", response.data)
 
-        # Scenario B: Duplicate registration
-        mock_sync.return_value = {"status": "duplicate"}
-        dup_response = self.client.post('/register', data=valid_payload)
-        self.assertEqual(dup_response.status_code, 200)
-        self.assertIn(b"Already Registered", dup_response.data)
+            # Scenario B: Duplicate registration
+            mock_sync.return_value = {"status": "duplicate"}
+            dup_response = self.client.post('/register', data=valid_payload)
+            self.assertEqual(dup_response.status_code, 200)
+            self.assertIn(b"Already Registered", dup_response.data)
 
-        # Scenario C: Missing required fields (missing name)
-        invalid_payload = valid_payload.copy()
-        invalid_payload['name'] = ''
-        err_response = self.client.post('/register', data=invalid_payload)
-        self.assertEqual(err_response.status_code, 200)
-        self.assertIn(b"Registration Failed", err_response.data)
+            # Scenario C: Missing required fields (missing name)
+            invalid_payload = valid_payload.copy()
+            invalid_payload['name'] = ''
+            err_response = self.client.post('/register', data=invalid_payload)
+            self.assertEqual(err_response.status_code, 200)
+            self.assertIn(b"Registration Failed", err_response.data)
+        finally:
+            target_evt['registration_open'] = orig_open
 
     @patch('google_sheets.background_sync_team_worker')
     def test_team_registration_scenarios(self, mock_team_sync):

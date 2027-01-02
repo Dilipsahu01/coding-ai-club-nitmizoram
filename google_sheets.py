@@ -2,6 +2,8 @@
 import os
 import re
 import time
+import hmac
+import hashlib
 import random
 import threading
 from datetime import datetime, timezone, timedelta
@@ -14,6 +16,23 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 # Global thread lock to prevent race conditions during concurrent writing within a single process
 sheets_api_lock = threading.Lock()
+_sheet_locks = {}
+_SYSTEM_SHEETS = {"Certificate_Configs", "Issued_Certificates"}
+
+
+def _get_sheet_lock(spreadsheet_id):
+    """Return a per-spreadsheet threading lock for serializing duplicate checks and appends."""
+    with sheets_api_lock:
+        lock = _sheet_locks.get(spreadsheet_id)
+        if lock is None:
+            lock = threading.Lock()
+            _sheet_locks[spreadsheet_id] = lock
+        return lock
+
+
+def _escape_drive_query_value(value):
+    """Escape backslashes and single quotes for Google Drive API query string literals."""
+    return str(value).replace("\\", "\\\\").replace("'", "\\'")
 
 # --- GLOBAL CACHES (Massive Speedup for Synchronous Syncs) ---
 # These stay active in memory across multiple requests on the server
@@ -105,6 +124,9 @@ def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, 
         year = sanitize_for_sheet(year)
         event_name = sanitize_for_sheet(event_name)
         skills = sanitize_for_sheet(skills)
+
+        if not event_name or event_name in _SYSTEM_SHEETS:
+            return {"status": "error", "message": "Invalid event target."}
         
         # Load API clients globally (instant if already loaded)
         gspread_client, drive_service = get_google_clients(creds_file)
@@ -116,7 +138,9 @@ def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, 
             
             # If not in cache, query Google Drive API (Takes ~1 second)
             if not spreadsheet_id:
-                query = f"name = '{event_name}' and '{folder_id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+                safe_name = _escape_drive_query_value(event_name)
+                safe_folder = _escape_drive_query_value(folder_id)
+                query = f"name = '{safe_name}' and '{safe_folder}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
                 results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
                 files = results.get('files', [])
                 
@@ -143,40 +167,42 @@ def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, 
                         print(f"Warning: Failed to share spreadsheet with coding.club: {share_err}")
                 
                 # Save to cache so next registrations are instant!
-                _spreadsheet_cache[event_name] = spreadsheet_id
+                with sheets_api_lock:
+                    _spreadsheet_cache[event_name] = spreadsheet_id
                 
-            # Open spreadsheet using cached ID
-            ss = gspread_client.open_by_key(spreadsheet_id)
-            sheet = ss.sheet1
-            
-            # Prevent Duplicate Registrations (Check Roll Number in Column 4)
-            try:
-                existing_rolls = sheet.col_values(4) # Column D is Roll Number
-                # Skip header, compare case-insensitive
-                if any(roll.upper() == r.upper() for r in existing_rolls[1:]):
-                    return {"status": "duplicate", "message": f"Roll number {roll} is already registered."}
-            except Exception:
-                pass # If sheet is empty or error fetching columns, proceed normally
+            with _get_sheet_lock(spreadsheet_id):
+                # Open spreadsheet using cached ID
+                ss = gspread_client.open_by_key(spreadsheet_id)
+                sheet = ss.sheet1
                 
-            # Check if we need to write headers (cached to avoid slow API read calls)
-            if spreadsheet_id not in _headers_initialized:
+                # Prevent Duplicate Registrations (Check Roll Number in Column 4)
                 try:
-                    if not sheet.row_values(1):
-                        sheet.append_row([
-                            "Timestamp", "IP Address", "Full Name", "Roll Number", 
-                            "Email Address", "Phone Number", "Branch/Department", 
-                            "Degree Programme", "Academic Year", "Skills & Motivation",
-                            "Participated"
-                        ])
+                    existing_rolls = sheet.col_values(4) # Column D is Roll Number
+                    # Skip header, compare case-insensitive
+                    if any(roll.upper() == r.upper() for r in existing_rolls[1:]):
+                        return {"status": "duplicate", "message": f"Roll number {roll} is already registered."}
                 except Exception:
-                    pass
-                _headers_initialized.add(spreadsheet_id)
-                
-            # Append data row (Fastest operation)
-            timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
-            sheet.append_row([
-                timestamp, sanitize_for_sheet(ip_address), name, roll, email, phone, branch, degree, year, skills, "0"
-            ])
+                    pass # If sheet is empty or error fetching columns, proceed normally
+                    
+                # Check if we need to write headers (cached to avoid slow API read calls)
+                if spreadsheet_id not in _headers_initialized:
+                    try:
+                        if not sheet.row_values(1):
+                            sheet.append_row([
+                                "Timestamp", "IP Address", "Full Name", "Roll Number", 
+                                "Email Address", "Phone Number", "Branch/Department", 
+                                "Degree Programme", "Academic Year", "Skills & Motivation",
+                                "Participated"
+                            ], value_input_option="RAW")
+                    except Exception:
+                        pass
+                    _headers_initialized.add(spreadsheet_id)
+                    
+                # Append data row (Fastest operation)
+                timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+                sheet.append_row([
+                    timestamp, sanitize_for_sheet(ip_address), name, roll, email, phone, branch, degree, year, skills, "0"
+                ], value_input_option="RAW")
             
             return {"status": "success", "isNew": is_new, "spreadsheetId": spreadsheet_id}
         
@@ -234,6 +260,9 @@ def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l
     try:
         # Sanitize all form inputs
         s = sanitize_for_sheet
+        event_name = s(event_name)
+        if not event_name or event_name in _SYSTEM_SHEETS:
+            return {"status": "error", "message": "Invalid event target."}
         t_name, t_track, l_n, l_r, l_e, l_p = s(team_name), s(track), s(l_name), s(l_roll), s(l_email), s(l_phone)
         m2_n, m2_r, m2_e = s(m2_name), s(m2_roll), s(m2_email)
         m3_n, m3_r, m3_e = s(m3_name), s(m3_roll), s(m3_email)
@@ -247,7 +276,9 @@ def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l
                 spreadsheet_id = _spreadsheet_cache.get(event_name)
             
             if not spreadsheet_id:
-                query = f"name = '{event_name}' and '{folder_id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+                safe_name = _escape_drive_query_value(event_name)
+                safe_folder = _escape_drive_query_value(folder_id)
+                query = f"name = '{safe_name}' and '{safe_folder}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
                 results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
                 files = results.get('files', [])
                 
@@ -270,54 +301,56 @@ def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l
                         drive_service.permissions().create(fileId=spreadsheet_id, body=permission, fields='id').execute()
                     except Exception: pass
                 
-                _spreadsheet_cache[event_name] = spreadsheet_id
+                with sheets_api_lock:
+                    _spreadsheet_cache[event_name] = spreadsheet_id
                 
-            ss = gspread_client.open_by_key(spreadsheet_id)
-            sheet = ss.sheet1
-            
-            # Check Duplicates across all roll numbers
-            try:
-                existing_rolls = []
-                try: existing_rolls.extend(sheet.col_values(6)[1:]) # Leader Roll
-                except Exception: pass
-                try: existing_rolls.extend(sheet.col_values(10)[1:]) # M2 Roll
-                except Exception: pass
-                try: existing_rolls.extend(sheet.col_values(13)[1:]) # M3 Roll
-                except Exception: pass
-                try: existing_rolls.extend(sheet.col_values(16)[1:]) # M4 Roll
-                except Exception: pass
+            with _get_sheet_lock(spreadsheet_id):
+                ss = gspread_client.open_by_key(spreadsheet_id)
+                sheet = ss.sheet1
                 
-                existing_rolls = [r.upper() for r in existing_rolls if r.strip()]
-                
-                submitted_rolls = [l_r, m2_r, m3_r, m4_r]
-                submitted_rolls = [r.upper() for r in submitted_rolls if r.strip()]
-                
-                for s_roll in submitted_rolls:
-                    if s_roll in existing_rolls:
-                        return {"status": "duplicate", "message": f"Registration Denied: A participant may only register for one team. Our records indicate that roll number {s_roll} is already associated with an existing team."}
-            except Exception: pass
-                
-            if spreadsheet_id not in _headers_initialized:
+                # Check Duplicates across all roll numbers
                 try:
-                    if not sheet.row_values(1):
-                        sheet.append_row([
-                            "Timestamp", "IP Address", "Team Name", "Track/Domain", "Leader Name", "Leader Roll", "Leader Email", "Leader Phone", 
-                            "Member 2 Name", "Member 2 Roll", "Member 2 Email", "Member 3 Name", "Member 3 Roll", "Member 3 Email", 
-                            "Member 4 Name", "Member 4 Roll", "Member 4 Email", "Participated"
-                        ], value_input_option="USER_ENTERED")
+                    existing_rolls = []
+                    try: existing_rolls.extend(sheet.col_values(6)[1:]) # Leader Roll
+                    except Exception: pass
+                    try: existing_rolls.extend(sheet.col_values(10)[1:]) # M2 Roll
+                    except Exception: pass
+                    try: existing_rolls.extend(sheet.col_values(13)[1:]) # M3 Roll
+                    except Exception: pass
+                    try: existing_rolls.extend(sheet.col_values(16)[1:]) # M4 Roll
+                    except Exception: pass
+                    
+                    existing_rolls = [r.upper() for r in existing_rolls if r.strip()]
+                    
+                    submitted_rolls = [l_r, m2_r, m3_r, m4_r]
+                    submitted_rolls = [r.upper() for r in submitted_rolls if r.strip()]
+                    
+                    for s_roll in submitted_rolls:
+                        if s_roll in existing_rolls:
+                            return {"status": "duplicate", "message": f"Registration Denied: A participant may only register for one team. Our records indicate that roll number {s_roll} is already associated with an existing team."}
                 except Exception: pass
-                _headers_initialized.add(spreadsheet_id)
-                
-            timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
-            sheet.append_row([
-                timestamp, sanitize_for_sheet(ip_address), 
-                sanitize_for_sheet(team_name), sanitize_for_sheet(track),
-                sanitize_for_sheet(l_name), sanitize_for_sheet(l_roll), sanitize_for_sheet(l_email), sanitize_for_sheet(l_phone),
-                sanitize_for_sheet(m2_name), sanitize_for_sheet(m2_roll), sanitize_for_sheet(m2_email),
-                sanitize_for_sheet(m3_name), sanitize_for_sheet(m3_roll), sanitize_for_sheet(m3_email),
-                sanitize_for_sheet(m4_name), sanitize_for_sheet(m4_roll), sanitize_for_sheet(m4_email),
-                "0"
-            ], value_input_option="USER_ENTERED")
+                    
+                if spreadsheet_id not in _headers_initialized:
+                    try:
+                        if not sheet.row_values(1):
+                            sheet.append_row([
+                                "Timestamp", "IP Address", "Team Name", "Track/Domain", "Leader Name", "Leader Roll", "Leader Email", "Leader Phone", 
+                                "Member 2 Name", "Member 2 Roll", "Member 2 Email", "Member 3 Name", "Member 3 Roll", "Member 3 Email", 
+                                "Member 4 Name", "Member 4 Roll", "Member 4 Email", "Participated"
+                            ], value_input_option="RAW")
+                    except Exception: pass
+                    _headers_initialized.add(spreadsheet_id)
+                    
+                timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+                sheet.append_row([
+                    timestamp, sanitize_for_sheet(ip_address), 
+                    t_name, t_track,
+                    l_n, l_r, l_e, l_p,
+                    m2_n, m2_r, m2_e,
+                    m3_n, m3_r, m3_e,
+                    m4_n, m4_r, m4_e,
+                    "0"
+                ], value_input_option="RAW")
             
             return {"status": "success", "isNew": is_new, "spreadsheetId": spreadsheet_id}
         
@@ -356,7 +389,9 @@ def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_addre
         
     try:
         gspread_client, drive_service = get_google_clients(creds_file)
-        sheet_name = form_data.get('sheet_name', form_data['title'])
+        sheet_name = sanitize_for_sheet(form_data.get('sheet_name', form_data['title']))
+        if not sheet_name or sheet_name in _SYSTEM_SHEETS:
+            return {"status": "error", "message": "Invalid sheet target."}
         
         try:
             with sheets_api_lock:
@@ -364,7 +399,9 @@ def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_addre
                 spreadsheet_id = _spreadsheet_cache.get(sheet_name)
             
             if not spreadsheet_id:
-                query = f"name = '{sheet_name}' and '{folder_id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+                safe_name = _escape_drive_query_value(sheet_name)
+                safe_folder = _escape_drive_query_value(folder_id)
+                query = f"name = '{safe_name}' and '{safe_folder}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
                 results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
                 files = results.get('files', [])
                 
@@ -387,43 +424,45 @@ def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_addre
                         drive_service.permissions().create(fileId=spreadsheet_id, body=permission, fields='id').execute()
                     except Exception: pass
                 
-                _spreadsheet_cache[sheet_name] = spreadsheet_id
+                with sheets_api_lock:
+                    _spreadsheet_cache[sheet_name] = spreadsheet_id
                 
-            ss = gspread_client.open_by_key(spreadsheet_id)
-            sheet = ss.sheet1
-            
-            headers = ["Timestamp", "IP Address"]
-            for field in form_data['fields']:
-                headers.append(field.replace('-comp', ''))
-            headers.append("Participated")
-            
-            # Check Duplicates
-            dup_field = form_data.get('duplicate_check_field')
-            if dup_field and dup_field in headers:
-                try:
-                    col_index = headers.index(dup_field) + 1
-                    existing_vals = sheet.col_values(col_index)
-                    dup_val = submission.get(dup_field, '')
-                    if dup_val and any(dup_val.strip().upper() == r.strip().upper() for r in existing_vals[1:]):
-                        return {"status": "duplicate", "message": f"{dup_field} '{dup_val}' is already registered."}
-                except Exception: pass
+            with _get_sheet_lock(spreadsheet_id):
+                ss = gspread_client.open_by_key(spreadsheet_id)
+                sheet = ss.sheet1
                 
-            if spreadsheet_id not in _headers_initialized:
-                try:
-                    if not sheet.row_values(1):
-                        sheet.append_row(headers, value_input_option="USER_ENTERED")
-                except Exception: pass
-                _headers_initialized.add(spreadsheet_id)
+                headers = ["Timestamp", "IP Address"]
+                for field in form_data['fields']:
+                    headers.append(field.replace('-comp', ''))
+                headers.append("Participated")
                 
-            timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
-            row_data = [timestamp, sanitize_for_sheet(ip_address)]
-            for field in form_data['fields']:
-                base_name = field.replace('-comp', '')
-                val = submission.get(base_name, '')
-                row_data.append(sanitize_for_sheet(val))
-            row_data.append("0")
-                
-            sheet.append_row(row_data, value_input_option="USER_ENTERED")
+                # Check Duplicates
+                dup_field = form_data.get('duplicate_check_field')
+                if dup_field and dup_field in headers:
+                    try:
+                        col_index = headers.index(dup_field) + 1
+                        existing_vals = sheet.col_values(col_index)
+                        dup_val = sanitize_for_sheet(submission.get(dup_field, ''))
+                        if dup_val and any(dup_val.strip().upper() == r.strip().upper() for r in existing_vals[1:]):
+                            return {"status": "duplicate", "message": f"{dup_field} '{dup_val}' is already registered."}
+                    except Exception: pass
+                    
+                if spreadsheet_id not in _headers_initialized:
+                    try:
+                        if not sheet.row_values(1):
+                            sheet.append_row(headers, value_input_option="RAW")
+                    except Exception: pass
+                    _headers_initialized.add(spreadsheet_id)
+                    
+                timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+                row_data = [timestamp, sanitize_for_sheet(ip_address)]
+                for field in form_data['fields']:
+                    base_name = field.replace('-comp', '')
+                    val = submission.get(base_name, '')
+                    row_data.append(sanitize_for_sheet(val))
+                row_data.append("0")
+                    
+                sheet.append_row(row_data, value_input_option="RAW")
             
             return {"status": "success", "isNew": is_new, "spreadsheetId": spreadsheet_id}
         
@@ -463,96 +502,102 @@ def mark_attendance(roll_number, attendance_config):
     try:
         gspread_client, drive_service = get_google_clients(creds_file)
         sheet_name = attendance_config.get('sheet_name')
+        if not sheet_name or sheet_name in _SYSTEM_SHEETS:
+            return {"status": "error", "message": "Invalid attendance sheet."}
         
         # Find the spreadsheet
         with sheets_api_lock:
             spreadsheet_id = _spreadsheet_cache.get(sheet_name)
         
         if not spreadsheet_id:
-            query = f"name = '{sheet_name}' and '{folder_id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+            safe_name = _escape_drive_query_value(sheet_name)
+            safe_folder = _escape_drive_query_value(folder_id)
+            query = f"name = '{safe_name}' and '{safe_folder}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
             results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
             files = results.get('files', [])
             
             if files:
                 spreadsheet_id = files[0]['id']
-                _spreadsheet_cache[sheet_name] = spreadsheet_id
+                with sheets_api_lock:
+                    _spreadsheet_cache[sheet_name] = spreadsheet_id
             else:
                 return {"status": "error", "message": f"Registration sheet '{sheet_name}' not found. Please contact the admin."}
         
-        ss = gspread_client.open_by_key(spreadsheet_id)
-        sheet = ss.sheet1
-        
-        # Get all data to find the roll number
-        all_data = sheet.get_all_values()
-        if not all_data:
-            return {"status": "not_registered"}
-        
-        headers = all_data[0]
-        
-        # Find Roll Number column
-        roll_col_name = attendance_config.get('roll_column', 'Roll Number')
-        roll_col_idx = None
-        for i, h in enumerate(headers):
-            if h.strip().upper() == roll_col_name.strip().upper():
-                roll_col_idx = i
-                break
-        
-        if roll_col_idx is None:
-            return {"status": "error", "message": f"Column '{roll_col_name}' not found in the sheet."}
-        
-        # Find the row with matching roll number
-        roll_upper = roll_number.strip().upper()
-        target_row = None
-        student_name = None
-        for row_idx, row in enumerate(all_data[1:], start=2):  # start=2 because sheets are 1-indexed + header
-            if roll_col_idx < len(row) and row[roll_col_idx].strip().upper() == roll_upper:
-                target_row = row_idx
-                # Try to get the student's name (usually the column before roll number, or first data col after Timestamp/IP)
-                name_col_idx = None
-                for ni, nh in enumerate(headers):
-                    if 'name' in nh.lower() and 'team' not in nh.lower():
-                        name_col_idx = ni
-                        break
-                if name_col_idx is not None and name_col_idx < len(row):
-                    student_name = row[name_col_idx]
-                break
-        
-        if target_row is None:
-            return {"status": "not_registered"}
-        
-        # Today's date as column header in IST
-        today_str = datetime.now(IST).strftime("%d-%b-%Y")
-        
-        # Check if today's date column already exists
-        date_col_idx = None
-        for i, h in enumerate(headers):
-            if h.strip() == today_str:
-                date_col_idx = i + 1  # 1-indexed for gspread
-                break
-        
-        if date_col_idx is None:
-            # Add new column header for today's date
-            date_col_idx = len(headers) + 1
-            sheet.update_cell(1, date_col_idx, today_str)
-        
-        # Check if already marked
-        try:
-            current_val = sheet.cell(target_row, date_col_idx).value
-            if current_val and current_val.strip().upper() == "TRUE":
-                return {"status": "already_marked", "name": student_name or roll_number}
-        except Exception:
-            pass
-        
-        # Mark attendance as TRUE
-        sheet.update_cell(target_row, date_col_idx, "TRUE")
+        with _get_sheet_lock(spreadsheet_id):
+            ss = gspread_client.open_by_key(spreadsheet_id)
+            sheet = ss.sheet1
+            
+            # Get all data to find the roll number
+            all_data = sheet.get_all_values()
+            if not all_data:
+                return {"status": "not_registered"}
+            
+            headers = all_data[0]
+            
+            # Find Roll Number column
+            roll_col_name = attendance_config.get('roll_column', 'Roll Number')
+            roll_col_idx = None
+            for i, h in enumerate(headers):
+                if h.strip().upper() == roll_col_name.strip().upper():
+                    roll_col_idx = i
+                    break
+            
+            if roll_col_idx is None:
+                return {"status": "error", "message": f"Column '{roll_col_name}' not found in the sheet."}
+            
+            # Find the row with matching roll number
+            roll_upper = roll_number.strip().upper()
+            target_row = None
+            student_name = None
+            for row_idx, row in enumerate(all_data[1:], start=2):  # start=2 because sheets are 1-indexed + header
+                if roll_col_idx < len(row) and row[roll_col_idx].strip().upper() == roll_upper:
+                    target_row = row_idx
+                    # Try to get the student's name (usually the column before roll number, or first data col after Timestamp/IP)
+                    name_col_idx = None
+                    for ni, nh in enumerate(headers):
+                        if 'name' in nh.lower() and 'team' not in nh.lower():
+                            name_col_idx = ni
+                            break
+                    if name_col_idx is not None and name_col_idx < len(row):
+                        student_name = row[name_col_idx]
+                    break
+            
+            if target_row is None:
+                return {"status": "not_registered"}
+            
+            # Today's date as column header in IST
+            today_str = datetime.now(IST).strftime("%d-%b-%Y")
+            
+            # Check if today's date column already exists
+            date_col_idx = None
+            for i, h in enumerate(headers):
+                if h.strip() == today_str:
+                    date_col_idx = i + 1  # 1-indexed for gspread
+                    break
+            
+            if date_col_idx is None:
+                # Add new column header for today's date
+                date_col_idx = len(headers) + 1
+                sheet.update_cell(1, date_col_idx, today_str)
+            
+            # Check if already marked
+            try:
+                current_val = sheet.cell(target_row, date_col_idx).value
+                if current_val and current_val.strip().upper() == "TRUE":
+                    return {"status": "already_marked", "name": student_name or roll_number}
+            except Exception:
+                pass
+            
+            # Mark attendance as TRUE
+            sheet.update_cell(target_row, date_col_idx, "TRUE")
 
-        # Also mark Participated = 1 if a Participated column exists
-        for i, h in enumerate(headers):
-            if h.strip().lower() == "participated":
-                sheet.update_cell(target_row, i + 1, "1")
-                break
-        
-        return {"status": "success", "name": student_name or roll_number}
+            # Also mark Participated = 1 if a Participated column exists
+            for i, h in enumerate(headers):
+                if h.strip().lower() == "participated":
+                    sheet.update_cell(target_row, i + 1, "1")
+                    break
+            
+            return {"status": "success", "name": student_name or roll_number}
         
     except Exception as e:
         print(f"Error marking attendance: {e}")
@@ -579,7 +624,6 @@ def background_attendance_worker(roll_number, attendance_config):
 # ADMIN CERTIFICATE MANAGEMENT, DRIVE TEMPLATES & LIVE VERIFICATION
 # ==============================================================================
 
-_SYSTEM_SHEETS = {"Certificate_Configs", "Issued_Certificates"}
 _template_cache = {}  # Maps file_id -> (bytes, mime_type)
 
 
@@ -595,8 +639,10 @@ def _get_or_create_system_sheet(sheet_name, headers):
         spreadsheet_id = _spreadsheet_cache.get(sheet_name)
 
     if not spreadsheet_id:
+        safe_name = _escape_drive_query_value(sheet_name)
+        safe_folder = _escape_drive_query_value(folder_id)
         query = (
-            f"name = '{sheet_name}' and '{folder_id}' in parents "
+            f"name = '{safe_name}' and '{safe_folder}' in parents "
             "and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
         )
         results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
@@ -641,8 +687,9 @@ def list_event_sheets():
     if not folder_id:
         return []
     _, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    safe_folder = _escape_drive_query_value(folder_id)
     query = (
-        f"'{folder_id}' in parents "
+        f"'{safe_folder}' in parents "
         "and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
     )
     results = drive_service.files().list(
@@ -721,8 +768,9 @@ def list_drive_templates():
     if not folder_id:
         return []
     _, drive_service = get_google_clients(os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE'))
+    safe_folder = _escape_drive_query_value(folder_id)
     query = (
-        f"'{folder_id}' in parents and trashed = false "
+        f"'{safe_folder}' in parents and trashed = false "
         "and (mimeType = 'image/png' or mimeType = 'image/jpeg' or mimeType = 'application/pdf')"
     )
     results = drive_service.files().list(
@@ -848,11 +896,11 @@ def save_certificate_config(config):
     all_rows = sheet.get_all_values()
     for idx, row in enumerate(all_rows[1:], start=2):
         if row and row[0].strip().lower() == slug:
-            sheet.update(f"A{idx}:L{idx}", [row_values], value_input_option="USER_ENTERED")
+            sheet.update(values=[row_values], range_name=f"A{idx}:L{idx}", value_input_option="RAW")
             _configs_cache["data"] = None
             return slug
 
-    sheet.append_row(row_values, value_input_option="USER_ENTERED")
+    sheet.append_row(row_values, value_input_option="RAW")
     _configs_cache["data"] = None
     return slug
 
@@ -882,7 +930,6 @@ _ISSUED_HEADERS = [
 
 def record_or_get_issued_certificate(event_slug, event_title, student_name, roll, role, issue_date):
     """Returns existing certificate record for (roll, event_title) or creates and logs a new one."""
-    import hashlib
     sheet = _get_or_create_system_sheet("Issued_Certificates", _ISSUED_HEADERS)
     rows = sheet.get_all_values()
     roll_upper = roll.strip().upper()
@@ -899,7 +946,8 @@ def record_or_get_issued_certificate(event_slug, event_title, student_name, roll
                 "status": row[6] if len(row) > 6 else "Official & Verified",
             }
 
-    digest = hashlib.sha256(f"{event_slug}:{roll_upper}".encode()).hexdigest()[:6].upper()
+    cert_secret = (os.environ.get('CERT_ID_SECRET') or os.environ.get('FLASK_SECRET_KEY') or 'club-cert-fallback-key').encode('utf-8')
+    digest = hmac.new(cert_secret, f"{event_slug}:{roll_upper}".encode('utf-8'), hashlib.sha256).hexdigest()[:8].upper()
     year_str = datetime.now(IST).strftime("%Y")
     slug_code = re.sub(r'[^A-Z0-9]', '', event_slug.upper())[:6] or "EVT"
     cert_id = f"CERT-{year_str}-{slug_code}-{digest}"
@@ -918,7 +966,7 @@ def record_or_get_issued_certificate(event_slug, event_title, student_name, roll
         record["cert_id"], record["student_name"], record["roll"],
         record["event_title"], record["role"], record["issue_date"],
         record["status"], now_str
-    ], value_input_option="USER_ENTERED")
+    ], value_input_option="RAW")
     return record
 
 
