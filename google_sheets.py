@@ -101,6 +101,10 @@ def sanitize_for_sheet(value):
     return value_str
 
 def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, event_name, skills, ip_address=""):
+    event_name = sanitize_for_sheet(event_name)
+    if not event_name or event_name in _SYSTEM_SHEETS:
+        return {"status": "error", "message": "Invalid event target."}
+
     folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
     creds_file = os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE')
     client_email = os.environ.get('GOOGLE_CLIENT_EMAIL')
@@ -122,11 +126,7 @@ def sync_registration_to_folder(name, roll, email, phone, branch, degree, year, 
         branch = sanitize_for_sheet(branch)
         degree = sanitize_for_sheet(degree)
         year = sanitize_for_sheet(year)
-        event_name = sanitize_for_sheet(event_name)
         skills = sanitize_for_sheet(skills)
-
-        if not event_name or event_name in _SYSTEM_SHEETS:
-            return {"status": "error", "message": "Invalid event target."}
         
         # Load API clients globally (instant if already loaded)
         gspread_client, drive_service = get_google_clients(creds_file)
@@ -248,6 +248,10 @@ def background_sync_worker(name, roll, email, phone, branch, degree, year, event
                 print("Max retries reached. Sync failed.")
 
 def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l_name, l_roll, l_email, l_phone, m2_name, m2_roll, m2_email, m3_name, m3_roll, m3_email, m4_name, m4_roll, m4_email):
+    event_name = sanitize_for_sheet(event_name)
+    if not event_name or event_name in _SYSTEM_SHEETS:
+        return {"status": "error", "message": "Invalid event target."}
+
     folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
     creds_file = os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE')
     client_email = os.environ.get('GOOGLE_CLIENT_EMAIL')
@@ -260,9 +264,6 @@ def sync_team_registration_to_folder(ip_address, event_name, team_name, track, l
     try:
         # Sanitize all form inputs
         s = sanitize_for_sheet
-        event_name = s(event_name)
-        if not event_name or event_name in _SYSTEM_SHEETS:
-            return {"status": "error", "message": "Invalid event target."}
         t_name, t_track, l_n, l_r, l_e, l_p = s(team_name), s(track), s(l_name), s(l_roll), s(l_email), s(l_phone)
         m2_n, m2_r, m2_e = s(m2_name), s(m2_roll), s(m2_email)
         m3_n, m3_r, m3_e = s(m3_name), s(m3_roll), s(m3_email)
@@ -378,6 +379,10 @@ def background_sync_team_worker(ip_address, event_name, team_name, track, l_name
                 return res
 
 def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_address):
+    sheet_name = sanitize_for_sheet(form_data.get('sheet_name', form_data['title']))
+    if not sheet_name or sheet_name in _SYSTEM_SHEETS:
+        return {"status": "error", "message": "Invalid sheet target."}
+
     folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
     creds_file = os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE')
     client_email = os.environ.get('GOOGLE_CLIENT_EMAIL')
@@ -389,9 +394,6 @@ def sync_dynamic_registration_to_folder(form_id, form_data, submission, ip_addre
         
     try:
         gspread_client, drive_service = get_google_clients(creds_file)
-        sheet_name = sanitize_for_sheet(form_data.get('sheet_name', form_data['title']))
-        if not sheet_name or sheet_name in _SYSTEM_SHEETS:
-            return {"status": "error", "message": "Invalid sheet target."}
         
         try:
             with sheets_api_lock:
@@ -493,6 +495,10 @@ def mark_attendance(roll_number, attendance_config):
     If found, adds today's date as a column header (if not already present) and marks TRUE for that student.
     If not found, returns not_registered status.
     """
+    sheet_name = attendance_config.get('sheet_name')
+    if not sheet_name or sheet_name in _SYSTEM_SHEETS:
+        return {"status": "error", "message": "Invalid attendance sheet."}
+
     folder_id = os.environ.get('GOOGLE_DRIVE_FOLDER_ID')
     creds_file = os.environ.get('GOOGLE_SERVICE_ACCOUNT_FILE')
     
@@ -501,9 +507,6 @@ def mark_attendance(roll_number, attendance_config):
     
     try:
         gspread_client, drive_service = get_google_clients(creds_file)
-        sheet_name = attendance_config.get('sheet_name')
-        if not sheet_name or sheet_name in _SYSTEM_SHEETS:
-            return {"status": "error", "message": "Invalid attendance sheet."}
         
         # Find the spreadsheet
         with sheets_api_lock:

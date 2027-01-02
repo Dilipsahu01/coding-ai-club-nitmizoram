@@ -83,7 +83,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("\\\\", escaped)
         self.assertNotIn("test'", escaped)
 
-        with patch.dict(os.environ, {'GOOGLE_DRIVE_FOLDER_ID': 'folder123'}):
+        with patch.dict(os.environ, {'GOOGLE_DRIVE_FOLDER_ID': 'folder123'}, clear=True):
             for sys_sheet in ('Issued_Certificates', 'Certificate_Configs'):
                 res = google_sheets.sync_registration_to_folder(
                     'TEST', 'BT24CS028', 'a@nitmz.ac.in', '9876543210',
