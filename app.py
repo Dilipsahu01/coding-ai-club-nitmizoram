@@ -12,7 +12,6 @@ socket.getaddrinfo = new_getaddrinfo
 
 from flask import Flask, render_template, send_from_directory, request, redirect, Response, session, jsonify, send_file, url_for
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
 from flask_talisman import Talisman
 from werkzeug.security import check_password_hash
 from functools import wraps
@@ -35,14 +34,76 @@ IST = timezone(timedelta(hours=5, minutes=30))
 def get_ist_now():
     return datetime.now(IST).replace(tzinfo=None)
 
+_IP_RE = re.compile(r'^[0-9a-fA-F:.]+$')
+_VALID_ROLL_RE = re.compile(r'^[A-Za-z0-9/_-]{3,24}$')
+_VALID_EMAIL_RE = re.compile(r'^[^@\s<>]{1,64}@[^@\s<>]{1,190}\.[^@\s<>]{2,32}$')
+_VALID_SHEET_ID_RE = re.compile(r'^[A-Za-z0-9_-]{10,128}$')
+_VALID_TEMPLATE_ID_RE = re.compile(r'^(local:)?[A-Za-z0-9._-]{3,128}$')
+_VALID_SLUG_RE = re.compile(r'^[a-z0-9-]{2,80}$')
+_VALID_HEX_COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
+
+
+def _clean_text(value, max_len=200):
+    return str(value or '').strip()[:max_len]
+
+
+def _mask_email(email):
+    if '@' not in (email or ''):
+        return '***'
+    local, domain = email.split('@', 1)
+    return f"{local[:2]}***@{domain}"
+
+
+def _sanitize_layout(raw_layout):
+    if not isinstance(raw_layout, dict):
+        return {}
+    clean = {}
+    for key in ('name', 'roll', 'event_title', 'cert_id', 'issue_date', 'qr_code'):
+        item = raw_layout.get(key)
+        if not isinstance(item, dict):
+            continue
+        entry = {}
+        if 'enabled' in item:
+            entry['enabled'] = bool(item['enabled'])
+        for coord in ('x', 'y'):
+            if coord in item:
+                try:
+                    entry[coord] = max(0.0, min(100.0, float(item[coord])))
+                except (TypeError, ValueError):
+                    pass
+        if 'size' in item:
+            try:
+                max_sz = 40.0 if key == 'qr_code' else 160.0
+                entry['size'] = max(4.0, min(max_sz, float(item['size'])))
+            except (TypeError, ValueError):
+                pass
+        if isinstance(item.get('color'), str) and _VALID_HEX_COLOR_RE.match(item['color'].strip()):
+            entry['color'] = item['color'].strip()
+        if item.get('font') in ('sans', 'serif', 'mono', 'devanagari'):
+            entry['font'] = item['font']
+        if item.get('style') in ('bold', 'normal', 'italic'):
+            entry['style'] = item['style']
+        if item.get('align') in ('left', 'center', 'right'):
+            entry['align'] = item['align']
+        if item.get('case') in ('upper', 'title', 'asis'):
+            entry['case'] = item['case']
+        clean[key] = entry
+    return clean
+
+
 def get_client_ip():
-    """Extracts and validates client IP address, guarding against header injection attacks."""
-    ip = request.headers.get('X-Forwarded-For', request.remote_addr)
-    if ip:
-        ip = ip.split(',')[0].strip()
-        if not re.match(r'^[0-9a-fA-F:.]+$', ip):
-            ip = request.remote_addr or 'unknown'
-    return ip or 'unknown'
+    """Extracts client IP using trusted proxy headers and ignoring spoofed XFF prefixes."""
+    for hdr in ('X-Vercel-Forwarded-For', 'X-Real-IP'):
+        val = (request.headers.get(hdr) or '').strip()
+        if val and _IP_RE.match(val):
+            return val
+    xff = request.headers.get('X-Forwarded-For', '')
+    if xff:
+        for part in reversed(xff.split(',')):
+            candidate = part.strip()
+            if candidate and _IP_RE.match(candidate):
+                return candidate
+    return request.remote_addr or 'unknown'
 
 # Load environment variables
 load_dotenv()
@@ -50,7 +111,12 @@ load_dotenv()
 
 template_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), 'templates'))
 app = Flask(__name__, template_folder=template_dir)
-app.secret_key = os.environ.get('FLASK_SECRET_KEY', os.urandom(24))
+_secret_key = os.environ.get('FLASK_SECRET_KEY')
+if not _secret_key:
+    if os.environ.get('VERCEL') == '1':
+        app.logger.critical("FLASK_SECRET_KEY is not configured in Vercel production!")
+    _secret_key = os.urandom(24)
+app.secret_key = _secret_key
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
@@ -65,16 +131,19 @@ csp = {
     'script-src': ["'self'", "'unsafe-inline'"],
     'style-src': ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
     'font-src': ["'self'", "https://fonts.gstatic.com"],
-    'img-src': ["'self'", "data:", "blob:", "https://ui-avatars.com"]
+    'img-src': ["'self'", "data:", "blob:", "https://ui-avatars.com"],
+    'object-src': ["'none'"],
+    'base-uri': ["'self'"],
+    'frame-ancestors': ["'none'"],
 }
 talisman = Talisman(app, content_security_policy=csp, force_https=False)
 
 # Initialize Rate Limiting
 limiter = Limiter(
-    get_remote_address,
+    get_client_ip,
     app=app,
     default_limits=["100 per minute"],
-    storage_uri="memory://"
+    storage_uri=os.environ.get('RATELIMIT_STORAGE_URI', 'memory://')
 )
 
 # Initialize data modification time tracker
@@ -238,12 +307,12 @@ def join():
 @limiter.limit("5 per minute", error_message="You are submitting too fast. Please wait a minute before trying again.")
 def register():
     if request.method == 'POST':
-        name = request.form.get('name', '').upper()
-        roll = request.form.get('roll', '').upper()
-        email = request.form.get('email', '').lower()
+        name = _clean_text(request.form.get('name', ''), 120).upper()
+        roll = _clean_text(request.form.get('roll', ''), 24).upper()
+        email = _clean_text(request.form.get('email', ''), 254).lower()
         
         # Format phone number
-        phone = request.form.get('phone', '')
+        phone = _clean_text(request.form.get('phone', ''), 32)
         phone = re.sub(r'\D', '', phone)
         if len(phone) >= 12 and phone.startswith('91'):
             phone = phone[2:]
@@ -251,30 +320,33 @@ def register():
             phone = phone[1:]
         phone = phone[:10]
         
-        branch = request.form.get('branch', '').upper()
-        degree = request.form.get('degree', '').upper()
-        year = request.form.get('year', '').upper()
-        event_name = request.form.get('eventName', '') # Don't uppercase event name because it's used for file matching
-        skills = request.form.get('skills', '').upper()
+        branch = _clean_text(request.form.get('branch', ''), 100).upper()
+        degree = _clean_text(request.form.get('degree', ''), 50).upper()
+        year = _clean_text(request.form.get('year', ''), 50).upper()
+        event_name = _clean_text(request.form.get('eventName', ''), 150) # Don't uppercase event name because it's used for file matching
+        skills = _clean_text(request.form.get('skills', ''), 500).upper()
         
         if not name or not roll or not email or not phone:
             return render_template('register_error.html', name=name, event_name=event_name, error_msg="Missing required fields. Please fill out the form completely.")
+
+        event_data = next((e for e in data.EVENT_DATA if e.get('title') == event_name), None)
+        if not event_data or not event_data.get('registration_open'):
+            return render_template('register_error.html', name=name, event_name=event_name, error_msg="Registration for this event is not currently open."), 400
+
+        if not _VALID_ROLL_RE.match(roll) or not _VALID_EMAIL_RE.match(email) or len(phone) < 7:
+            return render_template('register_error.html', name=name, event_name=event_name, error_msg="Invalid Roll Number, Email, or Phone Number format."), 400
         
         # Capture the user's IP Address (handles Vercel/Cloudflare proxies too)
         ip_address = get_client_ip()
         
-        # Log complete candidate details locally as an immutable backup log
         app.logger.info(
-            f"EVENT REGISTRATION BACKUP: name={name}, roll={roll}, email={email}, "
-            f"phone={phone}, branch={branch}, degree={degree}, year={year}, "
-            f"event={event_name}, skills={skills}, ip={ip_address}"
+            f"EVENT REGISTRATION BACKUP: roll={roll}, email={_mask_email(email)}, event={event_name}"
         )
         
         # Import lazily to prevent loading heavy Google client libraries during cold start
         from google_sheets import background_sync_worker
         res = background_sync_worker(name, roll, email, phone, branch, degree, year, event_name, skills, ip_address)
         
-        event_data = next((e for e in data.EVENT_DATA if e['title'] == event_name), {})
         whatsapp_link = event_data.get('whatsapp_group_link')
         whatsapp_text = event_data.get('whatsapp_group_text', 'Join Whatsapp Group')
         
@@ -292,14 +364,14 @@ def process_team_registration(request, event_title):
     if request.method == 'POST':
         ip_address = get_client_ip()
         
-        team_name = request.form.get('team_name', '').upper()
-        track = request.form.get('track', '')
+        team_name = _clean_text(request.form.get('team_name', ''), 120).upper()
+        track = _clean_text(request.form.get('track', ''), 80)
         
-        l_name = request.form.get('l_name', '').upper()
-        l_roll = request.form.get('l_roll', '').upper()
-        l_email = request.form.get('l_email', '').lower()
+        l_name = _clean_text(request.form.get('l_name', ''), 120).upper()
+        l_roll = _clean_text(request.form.get('l_roll', ''), 24).upper()
+        l_email = _clean_text(request.form.get('l_email', ''), 254).lower()
 
-        l_phone = request.form.get('l_phone', '')
+        l_phone = _clean_text(request.form.get('l_phone', ''), 32)
         l_phone = re.sub(r'\D', '', l_phone)
         if len(l_phone) >= 12 and l_phone.startswith('91'): l_phone = l_phone[2:]
         elif len(l_phone) >= 11 and l_phone.startswith('0'): l_phone = l_phone[1:]
@@ -308,20 +380,23 @@ def process_team_registration(request, event_title):
         if not team_name or not l_name or not l_roll or not l_email or not l_phone:
             return render_template('register_error.html', name=l_name, event_name=event_title, error_msg="Missing required fields for the Team Leader. Please fill out the form completely.")
 
-        m2_name = request.form.get('m2_name', '').upper()
-        m2_roll = request.form.get('m2_roll', '').upper()
-        m2_email = request.form.get('m2_email', '').lower()
+        if not _VALID_ROLL_RE.match(l_roll) or not _VALID_EMAIL_RE.match(l_email) or len(l_phone) < 7:
+            return render_template('register_error.html', name=l_name, event_name=event_title, error_msg="Invalid Team Leader Roll Number, Email, or Phone Number."), 400
+
+        m2_name = _clean_text(request.form.get('m2_name', ''), 120).upper()
+        m2_roll = _clean_text(request.form.get('m2_roll', ''), 24).upper()
+        m2_email = _clean_text(request.form.get('m2_email', ''), 254).lower()
         
-        m3_name = request.form.get('m3_name', '').upper()
-        m3_roll = request.form.get('m3_roll', '').upper()
-        m3_email = request.form.get('m3_email', '').lower()
+        m3_name = _clean_text(request.form.get('m3_name', ''), 120).upper()
+        m3_roll = _clean_text(request.form.get('m3_roll', ''), 24).upper()
+        m3_email = _clean_text(request.form.get('m3_email', ''), 254).lower()
         
-        m4_name = request.form.get('m4_name', '').upper()
-        m4_roll = request.form.get('m4_roll', '').upper()
-        m4_email = request.form.get('m4_email', '').lower()
+        m4_name = _clean_text(request.form.get('m4_name', ''), 120).upper()
+        m4_roll = _clean_text(request.form.get('m4_roll', ''), 24).upper()
+        m4_email = _clean_text(request.form.get('m4_email', ''), 254).lower()
 
         try:
-            members_count = int(request.form.get('members_count', '1'))
+            members_count = max(1, min(4, int(request.form.get('members_count', '1'))))
         except ValueError:
             members_count = 1
 
@@ -331,6 +406,10 @@ def process_team_registration(request, event_title):
             return render_template('register_error.html', name=l_name, event_name=event_title, error_msg="Missing required fields for Member 3. Please fill out the form completely.")
         if members_count >= 4 and (not m4_name or not m4_roll or not m4_email):
             return render_template('register_error.html', name=l_name, event_name=event_title, error_msg="Missing required fields for Member 4. Please fill out the form completely.")
+
+        for idx, (m_roll, m_email) in enumerate(((m2_roll, m2_email), (m3_roll, m3_email), (m4_roll, m4_email)), start=2):
+            if members_count >= idx and (not _VALID_ROLL_RE.match(m_roll) or not _VALID_EMAIL_RE.match(m_email)):
+                return render_template('register_error.html', name=l_name, event_name=event_title, error_msg=f"Invalid Roll Number or Email format for Member {idx}."), 400
 
         # Check for duplicate roll numbers within the submitted team
         team_rolls = [r for r in [l_roll, m2_roll, m3_roll, m4_roll] if r.strip()]
@@ -365,6 +444,15 @@ def register_team_event(event_id):
         
     event_title = team_event["title"]
     form_type = team_event["form_type"]
+
+    if team_event.get("registration_open") is False:
+        return render_template('register_error.html', name="User", event_name=event_title, error_msg="Registration for this event is currently closed."), 403
+
+    deadline_str = team_event.get('registration_deadline')
+    if deadline_str:
+        deadline = datetime.strptime(deadline_str, "%Y-%m-%d %H:%M:%S")
+        if get_ist_now() > deadline:
+            return render_template('register_error.html', name="User", event_name=event_title, error_msg="Registration for this event has closed."), 403
     
     if request.method == 'POST':
         return process_team_registration(request, event_title)
@@ -392,9 +480,18 @@ def apply_form(form_id):
     if request.method == 'POST':
         submission = {}
         for field in form_data['fields']:
+            is_required = field.endswith('-comp')
             base_name = field.replace('-comp', '')
             safe_name = base_name.lower().replace(' ', '_').replace('?', '').replace('-', '_').replace('&', 'and').replace('/', '_')
-            submission[base_name] = request.form.get(safe_name, '')
+            val = _clean_text(request.form.get(safe_name, ''), 1000)
+            if is_required and not val:
+                return render_template('register_error.html', name="User", event_name=form_data['title'], error_msg=f"Missing required field: {base_name}."), 400
+            lower_name = base_name.lower()
+            if val and 'email' in lower_name and not _VALID_EMAIL_RE.match(val):
+                return render_template('register_error.html', name="User", event_name=form_data['title'], error_msg="Please enter a valid email address."), 400
+            if val and 'roll' in lower_name and not _VALID_ROLL_RE.match(val):
+                return render_template('register_error.html', name="User", event_name=form_data['title'], error_msg="Please enter a valid Roll Number."), 400
+            submission[base_name] = val
             
         ip_address = get_client_ip()
             
@@ -470,6 +567,7 @@ def attendance():
 
 
 @app.route('/verify', methods=['GET', 'POST'])
+@limiter.limit("20 per minute", methods=["POST"], error_message="Too many verification attempts. Please wait a minute.")
 def verify_certificate():
     cert_data = None
     query = ""
@@ -491,6 +589,7 @@ def verify_certificate():
     return render_template('verify.html', cert_data=cert_data, query=query, error=error)
 
 @app.route('/verify/<cert_id>')
+@limiter.limit("30 per minute", error_message="Too many verification attempts. Please wait a minute.")
 def verify_certificate_id(cert_id):
     cert_id = cert_id.strip().upper()
     cert_data = data.CERTIFICATES_DATA.get(cert_id)
@@ -693,6 +792,7 @@ def admin_upload_template():
     if mime_type in ('image/png', 'image/jpeg'):
         try:
             from PIL import Image
+            Image.MAX_IMAGE_PIXELS = 25_000_000
             img = Image.open(io.BytesIO(raw_bytes))
             if img.width > 2200:
                 img.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
@@ -756,14 +856,38 @@ def admin_save_config():
         return jsonify({"error": "Invalid CSRF token"}), 403
 
     payload = request.get_json(silent=True) or {}
-    if not payload.get('event_title') or not payload.get('sheet_id') or not payload.get('template_file_id'):
+    event_title = _clean_text(payload.get('event_title', ''), 120)
+    sheet_id = _clean_text(payload.get('sheet_id', ''), 128)
+    template_file_id = _clean_text(payload.get('template_file_id', ''), 128)
+    if not event_title or not sheet_id or not template_file_id:
         return jsonify({"error": "Event title, Google Sheet, and certificate template are required."}), 400
+    if not _VALID_SHEET_ID_RE.match(sheet_id):
+        return jsonify({"error": "Invalid Google Sheet ID."}), 400
+    if '..' in template_file_id or not _VALID_TEMPLATE_ID_RE.match(template_file_id):
+        return jsonify({"error": "Invalid certificate template ID."}), 400
 
-    if not payload.get('event_slug'):
-        payload['event_slug'] = re.sub(r'[^a-z0-9]+', '-', payload['event_title'].lower()).strip('-')
+    event_slug = _clean_text(payload.get('event_slug', ''), 80).lower()
+    if not event_slug:
+        event_slug = re.sub(r'[^a-z0-9]+', '-', event_title.lower()).strip('-')[:80]
+    if not _VALID_SLUG_RE.match(event_slug):
+        return jsonify({"error": "Invalid event slug."}), 400
+
+    sanitized_payload = {
+        "event_slug": event_slug,
+        "event_title": event_title,
+        "sheet_id": sheet_id,
+        "sheet_name": _clean_text(payload.get('sheet_name', ''), 120),
+        "template_file_id": template_file_id,
+        "template_mime": _clean_text(payload.get('template_mime', ''), 64),
+        "eligibility_mode": "all_registered" if payload.get('eligibility_mode') == 'all_registered' else "participated_only",
+        "enabled": "1" if str(payload.get('enabled', '1')) in ("1", "true", "True") else "0",
+        "role_label": _clean_text(payload.get('role_label', 'Certificate of Participation'), 120),
+        "issue_date": _clean_text(payload.get('issue_date', ''), 60),
+        "layout": _sanitize_layout(payload.get('layout', {})),
+    }
 
     from google_sheets import save_certificate_config
-    slug = save_certificate_config(payload)
+    slug = save_certificate_config(sanitized_payload)
     return jsonify({"status": "saved", "event_slug": slug})
 
 
@@ -793,6 +917,7 @@ def admin_get_participants():
 # ==============================================================================
 
 @app.route('/api/certificate-events')
+@limiter.limit("30 per minute", error_message="Too many requests. Please wait a minute.")
 def api_certificate_events():
     from google_sheets import get_certificate_configs
     try:
