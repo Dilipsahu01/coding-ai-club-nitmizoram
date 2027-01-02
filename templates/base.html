@@ -321,17 +321,21 @@
                 function syncFromNative() {
                     var opt = sel.options[sel.selectedIndex];
                     labelSpan.textContent = opt ? opt.textContent : 'Select...';
+                    trigger.classList.toggle('is-placeholder', !opt || !!opt.disabled);
                     menu.innerHTML = '';
                     Array.prototype.forEach.call(sel.options, function (o, idx) {
+                        var isSelected = idx === sel.selectedIndex && !o.disabled;
                         var item = document.createElement('button');
                         item.type = 'button';
-                        item.className = 'club-select-option' + (idx === sel.selectedIndex ? ' is-selected' : '');
+                        item.className = 'club-select-option' + (isSelected ? ' is-selected' : '');
                         item.setAttribute('role', 'option');
-                        item.setAttribute('aria-selected', idx === sel.selectedIndex ? 'true' : 'false');
+                        item.setAttribute('aria-selected', isSelected ? 'true' : 'false');
                         item.textContent = o.textContent;
                         if (o.disabled) item.disabled = true;
                         item.addEventListener('click', function () {
+                            if (o.disabled) return;
                             sel.selectedIndex = idx;
+                            sel.dispatchEvent(new Event('input', { bubbles: true }));
                             sel.dispatchEvent(new Event('change', { bubbles: true }));
                             syncFromNative();
                             wrapper.classList.remove('is-open');

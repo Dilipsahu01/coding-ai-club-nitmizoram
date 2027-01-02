@@ -101,6 +101,17 @@ class TestSmokeSuite(unittest.TestCase):
         self.assertEqual(cert_page.status_code, 200)
         self.assertIn(b'Download Event Certificate', cert_page.data)
 
+        portal_page = self.client.get('/portal')
+        self.assertEqual(portal_page.status_code, 200)
+        self.assertNotIn(b'certificate templates', portal_page.data)
+        self.assertNotIn(b'participant mailings', portal_page.data)
+
+        style_path = os.path.join(self.root_dir, 'static', 'style.css')
+        with open(style_path, 'r', encoding='utf-8') as f:
+            css_text = f.read()
+        self.assertIn('.contact-form button[type="submit"]', css_text)
+        self.assertNotIn('.contact-form button {', css_text)
+
         admin_redirect = self.client.get('/admin')
         self.assertEqual(admin_redirect.status_code, 302)
 
